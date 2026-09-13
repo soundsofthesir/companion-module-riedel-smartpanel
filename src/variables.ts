@@ -1,77 +1,77 @@
 import { CompanionVariableDefinition, CompanionVariableValues } from '@companion-module/base'
 import { variablePrefix, panelLabel, MASTER_PANEL } from './panels.js'
+import { BOOTSTRAP_INTERFACES, hasIpVariable, interfaceVariableId, isMediaInterface } from './interfaces.js'
+import { RACE_CONTROL_POSITIONS, positionVariablePrefix } from './racecontrol.js'
+
+/**
+ * One reading per interface the panel actually reported. Generated rather than
+ * listed, so a panel with more media ports than an RSP-1232HL gets its full set
+ * with no change here - see the discovery note in interfaces.ts.
+ */
+function getNetworkVariableDefinitions(interfaces: string[]): CompanionVariableDefinition[] {
+	const defs: CompanionVariableDefinition[] = []
+	for (const id of interfaces) {
+		if (hasIpVariable(id)) defs.push({ name: `${id} IP Address`, variableId: interfaceVariableId(id, 'ip') })
+		defs.push({ name: `${id} MAC Address`, variableId: interfaceVariableId(id, 'mac_address') })
+		defs.push({ name: `${id} Link Status`, variableId: interfaceVariableId(id, 'link_status') })
+		if (isMediaInterface(id)) {
+			defs.push({ name: `${id} Speed`, variableId: interfaceVariableId(id, 'speed') })
+			defs.push({ name: `${id} External Port`, variableId: interfaceVariableId(id, 'external_port') })
+		}
+	}
+	return defs
+}
+
+/**
+ * Resolved address and session per race control position. Always defined, so a
+ * button can reference them whether or not race control addressing is in use.
+ */
+function getRaceControlVariableDefinitions(): CompanionVariableDefinition[] {
+	const defs: CompanionVariableDefinition[] = []
+	for (const position of RACE_CONTROL_POSITIONS) {
+		const prefix = positionVariablePrefix(position.id)
+		defs.push({ name: `${position.label}: resolved IP`, variableId: `${prefix}ip` })
+		defs.push({ name: `${position.label}: online session`, variableId: `${prefix}session` })
+	}
+	// The session THIS connection latched onto, when it follows a position.
+	defs.push({ name: 'Followed Session', variableId: 'followed_session' })
+	// Whether key events are actually flowing - the main connection status does
+	// not cover this, so without it a dead key monitor is invisible.
+	defs.push({ name: 'Key Monitor (live-view) Status', variableId: 'key_monitor_status' })
+	return defs
+}
+
+/** Starting value for every reading of one interface, before anything is fetched. */
+export function getInterfaceDefaultValues(interfaces: string[]): CompanionVariableValues {
+	const values: CompanionVariableValues = {}
+	for (const id of interfaces) {
+		if (hasIpVariable(id)) values[interfaceVariableId(id, 'ip')] = 'Unknown'
+		values[interfaceVariableId(id, 'mac_address')] = 'Unknown'
+		values[interfaceVariableId(id, 'link_status')] = 'Unknown'
+		if (isMediaInterface(id)) {
+			values[interfaceVariableId(id, 'speed')] = 'Unknown'
+			values[interfaceVariableId(id, 'external_port')] = 'Unknown'
+		}
+	}
+	return values
+}
 
 /**
  * Variable definitions. `panels` lists the panels to expose key state for -
  * the master alone until expansion panels are discovered, then one set per panel.
  * The master's names are unprefixed so existing buttons keep working.
  */
-export function getVariableDefinitions(panels: number[] = [MASTER_PANEL]): CompanionVariableDefinition[] {
+export function getVariableDefinitions(
+	panels: number[] = [MASTER_PANEL],
+	interfaces: string[] = BOOTSTRAP_INTERFACES,
+): CompanionVariableDefinition[] {
 	const defs: CompanionVariableDefinition[] = [
 		{
 			name: 'Connection Status',
 			variableId: 'connection_status',
 		},
-		{
-			name: 'Media1 IP Address',
-			variableId: 'media1_ip',
-		},
-		{
-			name: 'Config1 IP Address',
-			variableId: 'config1_ip',
-		},
-		{
-			name: 'Media2 IP Address',
-			variableId: 'media2_ip',
-		},
-		{
-			name: 'Media1 MAC Address',
-			variableId: 'media1_mac_address',
-		},
-		{
-			name: 'Config1 MAC Address',
-			variableId: 'config1_mac_address',
-		},
-		{
-			name: 'Media2 MAC Address',
-			variableId: 'media2_mac_address',
-		},
-		{
-			name: 'Expansion1 MAC Address',
-			variableId: 'expansion1_mac_address',
-		},
-		{
-			name: 'Media1 Link Status',
-			variableId: 'media1_link_status',
-		},
-		{
-			name: 'Config1 Link Status',
-			variableId: 'config1_link_status',
-		},
-		{
-			name: 'Media2 Link Status',
-			variableId: 'media2_link_status',
-		},
-		{
-			name: 'Expansion1 Link Status',
-			variableId: 'expansion1_link_status',
-		},
-		{
-			name: 'Media1 Speed',
-			variableId: 'media1_speed',
-		},
-		{
-			name: 'Media2 Speed',
-			variableId: 'media2_speed',
-		},
-		{
-			name: 'Media1 External Port',
-			variableId: 'media1_external_port',
-		},
-		{
-			name: 'Media2 External Port',
-			variableId: 'media2_external_port',
-		},
+		...getNetworkVariableDefinitions(interfaces),
+		...getRaceControlVariableDefinitions(),
 		{
 			name: 'Device Name',
 			variableId: 'device_name',
@@ -252,21 +252,6 @@ export function getVariableDefinitions(panels: number[] = [MASTER_PANEL]): Compa
 export function getDefaultVariableValues(): CompanionVariableValues {
 	const values: CompanionVariableValues = {
 		connection_status: 'Disconnected',
-		media1_ip: 'Unknown',
-		config1_ip: 'Unknown',
-		media2_ip: 'Unknown',
-		media1_mac_address: 'Unknown',
-		config1_mac_address: 'Unknown',
-		media2_mac_address: 'Unknown',
-		expansion1_mac_address: 'Unknown',
-		media1_link_status: 'Unknown',
-		config1_link_status: 'Unknown',
-		media2_link_status: 'Unknown',
-		expansion1_link_status: 'Unknown',
-		media1_speed: 'Unknown',
-		media2_speed: 'Unknown',
-		media1_external_port: 'Unknown',
-		media2_external_port: 'Unknown',
 		device_name: 'Unknown',
 		firmware_version: 'Unknown',
 		headset_a_connector_type: 'Unknown',
@@ -302,6 +287,16 @@ export function getDefaultVariableValues(): CompanionVariableValues {
 		panels: '0',
 		panel_count: '1',
 	}
+	// Every declared reading starts "Unknown" so a button never renders blank
+	// while the first fetch is in flight.
+	Object.assign(values, getInterfaceDefaultValues(BOOTSTRAP_INTERFACES))
+	for (const position of RACE_CONTROL_POSITIONS) {
+		const prefix = positionVariablePrefix(position.id)
+		values[`${prefix}ip`] = ''
+		values[`${prefix}session`] = 'Unknown'
+	}
+	values['followed_session'] = 'Unknown'
+	values['key_monitor_status'] = 'Off'
 	for (const panelId of [0, 1, 2, 3, 4]) {
 		const prefix = variablePrefix(panelId)
 		values[`${prefix}muted_keys`] = ''

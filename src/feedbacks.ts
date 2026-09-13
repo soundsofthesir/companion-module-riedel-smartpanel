@@ -1,8 +1,13 @@
 import { CompanionFeedbackDefinitions } from '@companion-module/base'
 import type { RiedelRSP1232HLInstance } from './main.js'
 import { PANEL_CHOICES } from './panels.js'
+import { interfaceChoices } from './interfaces.js'
+import { POSITION_CHOICES, sessionLabel } from './racecontrol.js'
 
 export function getFeedbacks(instance: RiedelRSP1232HLInstance): CompanionFeedbackDefinitions {
+	const configurable = instance.getConfigurableInterfaces()
+	const allInterfaces = instance.getKnownInterfaces()
+	const media = instance.getMediaInterfaces()
 	return {
 		connectionStatus: {
 			type: 'boolean',
@@ -37,12 +42,8 @@ export function getFeedbacks(instance: RiedelRSP1232HLInstance): CompanionFeedba
 					type: 'dropdown',
 					label: 'Interface',
 					id: 'interface',
-					default: 'Media1',
-					choices: [
-						{ id: 'Config1', label: 'Config1' },
-						{ id: 'Media1', label: 'Media1' },
-						{ id: 'Media2', label: 'Media2' },
-					],
+					default: configurable[0] ?? 'Media1',
+					choices: interfaceChoices(configurable),
 				},
 				{
 					type: 'checkbox',
@@ -88,19 +89,98 @@ export function getFeedbacks(instance: RiedelRSP1232HLInstance): CompanionFeedba
 					type: 'dropdown',
 					label: 'Interface',
 					id: 'interface',
-					default: 'Media1',
-					choices: [
-						{ id: 'Config1', label: 'Config1' },
-						{ id: 'Media1', label: 'Media1' },
-						{ id: 'Media2', label: 'Media2' },
-						{ id: 'Expansion1', label: 'Expansion1' },
-					],
+					default: allInterfaces[0] ?? 'Media1',
+					choices: interfaceChoices(allInterfaces),
 				},
 			],
 			callback: (feedback) => {
 				const interfaceId = feedback.options.interface as string
 				const linkStatus = instance.getInterfaceLinkStatus(interfaceId)
 				return linkStatus === 'Up'
+			},
+		},
+		mediaExternalPort: {
+			type: 'advanced',
+			name: 'Media External Port',
+			description: 'Display the physical ETH port a media interface is assigned to',
+			options: [
+				{
+					type: 'dropdown',
+					label: 'Media Interface',
+					id: 'interface',
+					default: media[0] ?? 'Media1',
+					choices: interfaceChoices(media),
+				},
+				{
+					type: 'checkbox',
+					label: 'Show interface name',
+					id: 'showName',
+					default: true,
+				},
+			],
+			callback: (feedback) => {
+				const interfaceId = feedback.options.interface as string
+				const port = instance.getMediaExternalPort(interfaceId) || 'Unknown'
+				const showName = feedback.options.showName as boolean
+				return { text: showName ? `${interfaceId}\\n${port}` : port }
+			},
+		},
+		raceControlSession: {
+			type: 'advanced',
+			name: 'Race Control Session',
+			description: 'Show which session is currently online for a race control position',
+			options: [
+				{
+					type: 'dropdown',
+					label: 'Position',
+					id: 'position',
+					default: 1,
+					choices: POSITION_CHOICES,
+				},
+				{
+					type: 'colorpicker',
+					label: 'Background when online',
+					id: 'bgOnline',
+					default: 0x003300,
+				},
+				{
+					type: 'colorpicker',
+					label: 'Background when offline',
+					id: 'bgOffline',
+					default: 0x330000,
+				},
+			],
+			callback: (feedback) => {
+				const position = Number(feedback.options.position)
+				const resolved = instance.getRaceControlResolved(position)
+				return {
+					text: resolved ? sessionLabel(resolved.session) : 'Offline',
+					bgcolor: (resolved ? feedback.options.bgOnline : feedback.options.bgOffline) as number,
+				}
+			},
+		},
+		keyMonitorActive: {
+			type: 'boolean',
+			name: 'Key Monitor Active',
+			description:
+				'True while key events are actually flowing. The connection status only covers the main link, ' +
+				'so this is the only way to see that key presses have stopped being recognised.',
+			defaultStyle: { color: 0xffffff, bgcolor: 0xff0000 },
+			options: [
+				{
+					type: 'dropdown',
+					label: 'Trigger when',
+					id: 'state',
+					default: 'inactive',
+					choices: [
+						{ id: 'inactive', label: 'Key monitoring is NOT running' },
+						{ id: 'active', label: 'Key monitoring is running' },
+					],
+				},
+			],
+			callback: (feedback) => {
+				const active = instance.isKeyMonitorActive()
+				return feedback.options.state === 'active' ? active : !active
 			},
 		},
 		identifyEnabled: {

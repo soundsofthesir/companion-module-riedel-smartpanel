@@ -6,3 +6,7 @@ package-lock.json
 /dist
 *.tgz
 /pkg
+
+# Deployment-specific race control names and addressing - never committed.
+# See site-profile.example.json.
+site-profile.json

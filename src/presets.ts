@@ -1,6 +1,7 @@
 import { combineRgb, CompanionPresetDefinitions } from '@companion-module/base'
+import { BOOTSTRAP_INTERFACES, hasIpVariable } from './interfaces.js'
 
-export function getPresets(): CompanionPresetDefinitions {
+export function getPresets(interfaces: string[] = BOOTSTRAP_INTERFACES): CompanionPresetDefinitions {
 	const presets: CompanionPresetDefinitions = {}
 
 	// Color definitions
@@ -168,91 +169,38 @@ export function getPresets(): CompanionPresetDefinitions {
 
 	// ==================== NETWORK STATUS PRESETS ====================
 
-	presets['status_media1_ip'] = {
-		type: 'button',
-		category: 'Network Status',
-		name: 'Media1 IP',
-		style: {
-			text: 'Media1',
-			size: '14',
-			color: WHITE,
-			bgcolor: BLACK,
-		},
-		steps: [
-			{
-				down: [{ actionId: 'fetchNetworkStatus', options: { interface: 'Media1' } }],
-				up: [],
+	// One IP readout per interface the panel reported, so a model with extra
+	// media ports gets their buttons automatically and a two-port panel is not
+	// cluttered with buttons for ports it does not have.
+	for (const interfaceId of interfaces.filter(hasIpVariable)) {
+		presets[`status_${interfaceId.toLowerCase()}_ip`] = {
+			type: 'button',
+			category: 'Network Status',
+			name: `${interfaceId} IP`,
+			style: {
+				text: interfaceId,
+				size: '14',
+				color: WHITE,
+				bgcolor: BLACK,
 			},
-		],
-		feedbacks: [
-			{
-				feedbackId: 'interfaceIp',
-				options: {
-					interface: 'Media1',
-					showName: true,
-					bgcolor: BLACK,
-					color: WHITE,
+			steps: [
+				{
+					down: [{ actionId: 'fetchNetworkStatus', options: { interface: interfaceId } }],
+					up: [],
 				},
-			},
-		],
-	}
-
-	presets['status_config1_ip'] = {
-		type: 'button',
-		category: 'Network Status',
-		name: 'Config1 IP',
-		style: {
-			text: 'Config1',
-			size: '14',
-			color: WHITE,
-			bgcolor: BLACK,
-		},
-		steps: [
-			{
-				down: [{ actionId: 'fetchNetworkStatus', options: { interface: 'Config1' } }],
-				up: [],
-			},
-		],
-		feedbacks: [
-			{
-				feedbackId: 'interfaceIp',
-				options: {
-					interface: 'Config1',
-					showName: true,
-					bgcolor: BLACK,
-					color: WHITE,
+			],
+			feedbacks: [
+				{
+					feedbackId: 'interfaceIp',
+					options: {
+						interface: interfaceId,
+						showName: true,
+						bgcolor: BLACK,
+						color: WHITE,
+					},
 				},
-			},
-		],
-	}
-
-	presets['status_media2_ip'] = {
-		type: 'button',
-		category: 'Network Status',
-		name: 'Media2 IP',
-		style: {
-			text: 'Media2',
-			size: '14',
-			color: WHITE,
-			bgcolor: BLACK,
-		},
-		steps: [
-			{
-				down: [{ actionId: 'fetchNetworkStatus', options: { interface: 'Media2' } }],
-				up: [],
-			},
-		],
-		feedbacks: [
-			{
-				feedbackId: 'interfaceIp',
-				options: {
-					interface: 'Media2',
-					showName: true,
-					bgcolor: BLACK,
-					color: WHITE,
-				},
-			},
-		],
+			],
+		}
 	}
 
 	// ==================== DEVICE INFO PRESETS ====================

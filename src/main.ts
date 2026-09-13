@@ -9,12 +9,34 @@ import { getConfigFields, DeviceConfig } from './config.js'
 import { getActions } from './actions.js'
 import { getFeedbacks } from './feedbacks.js'
 import { getPresets } from './presets.js'
-import { getVariableDefinitions, getDefaultVariableValues } from './variables.js'
+import { getVariableDefinitions, getDefaultVariableValues, getInterfaceDefaultValues } from './variables.js'
 import WebSocket from 'ws'
 import * as jpeg from 'jpeg-js'
 import { parseKeySpec } from './keys.js'
 import { variablePrefix, ALL_PANEL_IDS } from './panels.js'
+import {
+	BOOTSTRAP_INTERFACES,
+	DEFAULT_PORT_SPEED,
+	hasIpVariable,
+	interfaceVariableId,
+	isMediaInterface,
+	mediaInterfacesFromAssignment,
+	mediaPortField,
+	sortInterfaces,
+} from './interfaces.js'
 import { findPortByName } from './rrcs.js'
+import { upgradeScripts } from './upgrades.js'
+import { SITE_PROFILE } from './siteprofile.js'
+import {
+	DEFAULT_SCHEME,
+	RACE_CONTROL_POSITIONS,
+	SESSION_AUTO,
+	positionVariablePrefix,
+	raceControlIp,
+	type RaceControlScheme,
+	sessionCandidates,
+	sessionLabel,
+} from './racecontrol.js'
 
 interface NetworkTarget {
 	ip: string
@@ -29,6 +51,21 @@ interface NetworkTarget {
 // emit a 'close' event, which is the only way the link can die silently.
 const PING_INTERVAL_MS = 30000
 const MAX_MISSED_PONGS = 2
+
+// The /live-view socket carries key events. It has no application-level ping, so
+// this uses a WebSocket protocol ping (RFC 6455) - the peer's socket stack answers
+// it without the panel's app needing to know. A panel that changes its own IP
+// sends no FIN, so without this the socket sits half-open and key monitoring stops
+// silently. Kept adaptive: a missing pong is only treated as fatal once we have
+// seen at least one, so a peer that ignores protocol pings degrades to the old
+// behaviour rather than having healthy sockets torn down under it.
+const LIVE_VIEW_PING_INTERVAL_MS = 20000
+const LIVE_VIEW_MAX_MISSED_PONGS = 2
+
+// Expansion panels announce themselves one display frame at a time. Wait this long
+// after the last new panel before rebuilding variables, so a panel with expansions
+// costs one rebuild instead of one per panel.
+const PANEL_DISCOVERY_DEBOUNCE_MS = 1500
 
 interface NetworkSettings {
 	networkInterfaceSettings: Array<{
@@ -46,6 +83,14 @@ interface NetworkSettings {
 	}>
 }
 
+/** ws gives a frame as a string, a Buffer, a Buffer[] or an ArrayBuffer. */
+function decodeWebSocketData(data: WebSocket.Data): string {
+	if (typeof data === 'string') return data
+	if (Buffer.isBuffer(data)) return data.toString('utf8')
+	if (Array.isArray(data)) return Buffer.concat(data).toString('utf8')
+	return Buffer.from(data).toString('utf8')
+}
+
 interface WebSocketMessage {
 	topic: string
 	body: Record<string, unknown>
@@ -59,6 +104,14 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 	private missedPongs = 0
 	private interfaceIps: Map<string, string> = new Map()
 	private interfaceLinkStatuses: Map<string, string> = new Map()
+	/**
+	 * Interfaces this panel actually has, discovered from it at connect time.
+	 * Seeded with the bootstrap set so there is something to probe and show
+	 * before the first responses land.
+	 */
+	private knownInterfaces: string[] = [...BOOTSTRAP_INTERFACES]
+	/** Physical ETH port and speed currently assigned to each media interface. */
+	private mediaPortAssignments: Map<string, { externalPort: string; speed: string }> = new Map()
 	private networkSettings: NetworkSettings | null = null
 	public identifyEnabled = false
 	// Cancellation generations for in-flight identify flash sequences, keyed by
@@ -88,6 +141,12 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 	// we expose 1-based key numbers to match the mute actions.
 	private liveViewWs: WebSocket | null = null
 	private liveViewReconnectTimer: ReturnType<typeof setTimeout> | null = null
+	private liveViewPingTimer: ReturnType<typeof setInterval> | null = null
+	private liveViewMissedPongs = 0
+	/** Whether this peer has ever answered a protocol ping; see LIVE_VIEW_PING_INTERVAL_MS. */
+	private liveViewPongSeen = false
+	private keyMonitorStatus: 'Connected' | 'Disconnected' | 'Off' = 'Off'
+	private panelRefreshTimer: ReturnType<typeof setTimeout> | null = null
 	private liveViewWasConnected = false
 	// current state per `${panelId}:${keyId}` (0-based keyId)
 	private leverStates: Map<string, string> = new Map()
@@ -167,23 +226,47 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 
 	async init(config: DeviceConfig): Promise<void> {
 		this.config = config
+		this.logSiteProfile()
 		this.setActionDefinitions(getActions(this))
 		this.setFeedbackDefinitions(getFeedbacks(this))
-		this.setPresetDefinitions(getPresets())
+		this.setPresetDefinitions(getPresets(this.knownInterfaces))
 		this.setVariableDefinitions(getVariableDefinitions())
 		this.setVariableValues(getDefaultVariableValues())
 		this.initWebSocket()
 		this.initLiveView()
 	}
 
+	/**
+	 * Say once, at init, where the race control names came from. The fallback to
+	 * generic labels is deliberate, so it has to be visible - otherwise a site
+	 * that has fumbled the profile path sees "Position 1" and no reason why.
+	 */
+	private logSiteProfile(): void {
+		for (const warning of SITE_PROFILE.warnings) {
+			this.log('warn', warning)
+		}
+		if (this.config.enableRaceControl) {
+			this.log('info', `Race control addressing and names from ${SITE_PROFILE.source}`)
+		}
+	}
+
 	async destroy(): Promise<void> {
 		this.cancelAllIdentifyFlashes()
 		this.stopPingTimer()
+		if (this.panelRefreshTimer) {
+			clearTimeout(this.panelRefreshTimer)
+			this.panelRefreshTimer = null
+		}
 		if (this.reconnectTimer) {
 			clearTimeout(this.reconnectTimer)
 			this.reconnectTimer = null
 		}
 		if (this.ws) {
+			// Drop the listeners BEFORE closing. Otherwise the 'close' handler fires
+			// after this returns and schedules a fresh reconnect, so a deleted or
+			// disabled connection goes on reconnecting forever. closeLiveView() below
+			// already does it this way; the status socket was the odd one out.
+			this.ws.removeAllListeners()
 			this.ws.close()
 			this.ws = null
 		}
@@ -194,6 +277,10 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 		this.cancelAllIdentifyFlashes()
 		this.config = config
 		this.stopPingTimer()
+		// The followed position may have changed, or following may have just been
+		// turned on or off, so never reconnect to a previously resolved address.
+		this.followedHost = null
+		this.raceControlResolved.clear()
 		if (this.ws) {
 			this.ws.close()
 		}
@@ -205,7 +292,22 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 		return getConfigFields()
 	}
 
+	/** True when this connection's address comes from a race control position. */
+	private isFollowingPosition(): boolean {
+		return this.config.enableRaceControl === true && this.config.followRaceControlPosition === true
+	}
+
+	private followedPosition(): number {
+		return Number(this.config.raceControlPosition ?? 1)
+	}
+
 	private parseIpAndPort(): NetworkTarget | undefined {
+		// A followed connection has no configured host - the position decides it.
+		// Returning it here means every existing caller (live-view, key mute,
+		// identify, the status link) follows the session with no change of its own.
+		if (this.isFollowingPosition()) {
+			return this.followedHost ? { ip: this.followedHost, port: this.config.port ?? 80 } : undefined
+		}
 		// TODO: Switch to Regex.IP when we can convert that into a RegExp object... (it will need some processing)
 		const ipRegex = /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/
 
@@ -236,7 +338,45 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 		return undefined
 	}
 
+	/**
+	 * Find the live address for the followed position, then connect to it.
+	 *
+	 * Resolution failing is an ordinary state, not an error: between sessions every
+	 * address for a seat is dark. So it reports the reason and retries on the usual
+	 * reconnect cadence rather than giving up.
+	 */
+	private async resolveFollowedHost(): Promise<void> {
+		const position = this.followedPosition()
+		this.updateStatus(InstanceStatus.Connecting, `Finding the live session for position ${position}`)
+		const resolved = await this.resolveRaceControlPanel(position, SESSION_AUTO)
+		if (!resolved) {
+			this.updateStatus(InstanceStatus.ConnectionFailure, `No session online for position ${position}`)
+			this.setVariableValues({ followed_session: 'Offline' })
+			if (!this.reconnectTimer) {
+				this.reconnectTimer = setTimeout(() => {
+					this.reconnectTimer = null
+					this.initWebSocket()
+				}, this.reconnectDelay())
+			}
+			return
+		}
+		this.followedHost = resolved.ip
+		this.setVariableValues({ followed_session: sessionLabel(resolved.session) })
+		this.log('info', `Position ${position} is on ${sessionLabel(resolved.session)} (${resolved.ip}); connecting`)
+		this.initWebSocket()
+		// The live-view link is addressed the same way, so it has to be restarted
+		// now that the address is known.
+		this.initLiveView()
+	}
+
 	private initWebSocket(): void {
+		// Following a position means the address is not known yet. Resolve it, then
+		// come back here - deliberately not inlined, so the whole existing connect
+		// and reconnect flow below is unchanged.
+		if (this.isFollowingPosition() && !this.followedHost) {
+			void this.resolveFollowedHost()
+			return
+		}
 		this.wasConnected = false
 		this.stopPingTimer()
 		if (this.reconnectTimer) {
@@ -245,7 +385,10 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 		}
 		const target = this.parseIpAndPort()
 		if (!target || !target.ip) {
-			this.updateStatus(InstanceStatus.BadConfig, 'No host configured')
+			this.updateStatus(
+				InstanceStatus.BadConfig,
+				this.isFollowingPosition() ? 'No session online for this position' : 'No host configured',
+			)
 			return
 		}
 		if (!target.port) {
@@ -268,16 +411,7 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 				this.setVariableValues({ connection_status: 'Connected' })
 				this.checkFeedbacks('connectionStatus')
 				// Fetch initial network status and settings
-				this.fetchNetworkStatus('Media1')
-				this.fetchNetworkStatus('Config1')
-				this.fetchNetworkStatus('Media2')
-				this.fetchNetworkStatus('Expansion1')
-				this.fetchNetworkLinkStatus('Media1')
-				this.fetchNetworkLinkStatus('Config1')
-				this.fetchNetworkLinkStatus('Media2')
-				this.fetchNetworkLinkStatus('Expansion1')
-				this.fetchNetworkSettings()
-				this.fetchMediaPortAssignment()
+				this.fetchAllNetworkStatus()
 				this.fetchDeviceInfo()
 				this.fetchDeviceSettings()
 				this.fetchFirmwareVersion()
@@ -297,19 +431,7 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 				this.startPingTimer()
 			})
 			this.ws.on('message', (data: WebSocket.Data) => {
-				let message = ''
-				if (typeof data === 'string') {
-					message = data
-				} else if (Buffer.isBuffer(data)) {
-					message = data.toString('utf8')
-				} else if (Array.isArray(data)) {
-					// Handle Buffer[] if it occurs
-					message = Buffer.concat(data).toString('utf8')
-				} else {
-					// ArrayBuffer
-					message = Buffer.from(data).toString('utf8')
-				}
-				this.handleMessage(message)
+				this.handleMessage(decodeWebSocketData(data))
 			})
 			this.ws.on('error', (error: Error) => {
 				this.log('error', `WebSocket error: ${error.message}`)
@@ -324,6 +446,13 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 				this.wasConnected = false
 				this.setVariableValues({ connection_status: 'Disconnected' })
 				this.checkFeedbacks('connectionStatus')
+				// The usual reason a followed connection drops is that the panel moved
+				// to another session, so forget the address and let the reconnect
+				// rediscover it. Without this it would retry a vacated address forever.
+				if (this.isFollowingPosition()) {
+					this.followedHost = null
+					this.raceControlResolved.delete(this.followedPosition())
+				}
 				if (!this.reconnectTimer) {
 					this.reconnectTimer = setTimeout(() => {
 						this.reconnectTimer = null
@@ -346,6 +475,7 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 		// the panel completely untouched.
 		if (this.config.enableKeyEvents !== true) {
 			this.closeLiveView()
+			this.publishKeyMonitorStatus('Off')
 			return
 		}
 		this.liveViewWasConnected = false
@@ -368,6 +498,8 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 			this.liveViewWs.on('open', () => {
 				this.log('info', 'LiveView (key events) connected')
 				this.liveViewWasConnected = true
+				this.publishKeyMonitorStatus('Connected')
+				this.startLiveViewPingTimer()
 				// Subscribing makes the panel push key events *and* an updated display
 				// image whenever a key's rendering changes (including mute).
 				this.sendLiveView('/LiveView/SubscribePanelEvents', { panelId: 0 })
@@ -400,6 +532,10 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 				}
 				this.handleLiveViewMessage(buf.toString('utf8'))
 			})
+			this.liveViewWs.on('pong', () => {
+				this.liveViewPongSeen = true
+				this.liveViewMissedPongs = 0
+			})
 			this.liveViewWs.on('error', (error: Error) => {
 				this.log('debug', `LiveView error: ${error.message}`)
 			})
@@ -408,6 +544,9 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 					this.log('debug', 'LiveView (key events) disconnected')
 				}
 				this.liveViewWasConnected = false
+				this.publishKeyMonitorStatus('Disconnected')
+				this.stopLiveViewPingTimer()
+				this.forgetKeyStates()
 				if (this.config.enableKeyEvents === true && !this.liveViewReconnectTimer) {
 					this.liveViewReconnectTimer = setTimeout(() => {
 						this.liveViewReconnectTimer = null
@@ -420,7 +559,79 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 		}
 	}
 
+	/**
+	 * Surface whether key monitoring is actually alive.
+	 *
+	 * `connection_status` only describes the main /websocket, which stays healthy
+	 * independently - so when the live-view link dies the connection still shows
+	 * green and key presses simply stop being recognised with nothing to see. Put
+	 * this on a button and that failure becomes visible instead of silent.
+	 */
+	private publishKeyMonitorStatus(state: 'Connected' | 'Disconnected' | 'Off'): void {
+		if (this.keyMonitorStatus === state) return
+		this.keyMonitorStatus = state
+		this.setVariableValues({ key_monitor_status: state })
+		this.checkFeedbacks('keyMonitorActive')
+	}
+
+	/** True only while key events are actually flowing. */
+	public isKeyMonitorActive(): boolean {
+		return this.keyMonitorStatus === 'Connected'
+	}
+
+	public getKeyMonitorStatus(): string {
+		return this.keyMonitorStatus
+	}
+
+	private startLiveViewPingTimer(): void {
+		this.stopLiveViewPingTimer()
+		this.liveViewMissedPongs = 0
+		this.liveViewPingTimer = setInterval(() => {
+			const socket = this.liveViewWs
+			if (!socket || socket.readyState !== WebSocket.OPEN) return
+			// Only ever act on silence from a peer we know answers pings; otherwise a
+			// panel that simply ignores them would look permanently dead.
+			if (this.liveViewPongSeen && this.liveViewMissedPongs >= LIVE_VIEW_MAX_MISSED_PONGS) {
+				this.log('warn', 'LiveView stopped answering keepalive, reconnecting (key events were stalled)')
+				socket.terminate()
+				return
+			}
+			this.liveViewMissedPongs++
+			try {
+				socket.ping()
+			} catch {
+				// socket closing under us; the close handler will reconnect
+			}
+		}, LIVE_VIEW_PING_INTERVAL_MS)
+	}
+
+	private stopLiveViewPingTimer(): void {
+		if (this.liveViewPingTimer) {
+			clearInterval(this.liveViewPingTimer)
+			this.liveViewPingTimer = null
+		}
+		this.liveViewMissedPongs = 0
+	}
+
+	/**
+	 * Drop remembered lever/button positions.
+	 *
+	 * These are only ever written from live-view events, so once that link is gone
+	 * they describe a moment that has passed. Keeping them is actively unsafe: a
+	 * key held Down before a panel changed address would still read Down after it
+	 * returned, so a single later keypress could complete a chord the operator
+	 * never made. Feedbacks are rechecked so anything showing the old state clears.
+	 */
+	private forgetKeyStates(): void {
+		if (this.leverStates.size === 0 && this.buttonStates.size === 0) return
+		this.leverStates.clear()
+		this.buttonStates.clear()
+		this.checkFeedbacks('keyLeverState', 'keyButtonState')
+	}
+
 	private closeLiveView(): void {
+		this.stopLiveViewPingTimer()
+		this.forgetKeyStates()
 		if (this.liveViewReconnectTimer) {
 			clearTimeout(this.liveViewReconnectTimer)
 			this.liveViewReconnectTimer = null
@@ -465,7 +676,17 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 		try {
 			img = jpeg.decode(payload, { useTArray: true })
 		} catch (error) {
-			this.log('debug', `Display decode failed: ${error}`)
+			// Say WHICH frame failed and what it actually looked like. The bare error
+			// ("SOI not found") only says the payload did not start where a JPEG
+			// should, which on its own is not enough to tell a truncated frame from a
+			// header we are not accounting for.
+			const head = [...payload.subarray(0, 8)].map((b) => b.toString(16).padStart(2, '0')).join(' ')
+			this.log(
+				'debug',
+				`Display decode failed on panel ${panelId} display ${displayId}: ${error} ` +
+					`(mime="${mime}", payload ${payload.length} bytes, starts ${head || 'empty'}; ` +
+					`a JPEG should start ff d8)`,
+			)
 			return
 		}
 		const cols = RiedelRSP1232HLInstance.MUTE_GRID_COLS
@@ -744,23 +965,22 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 				const macAddress = body.macAddress
 				if (interfaceId && ipAddress) {
 					this.interfaceIps.set(interfaceId, ipAddress)
-					const variableUpdates: Record<string, string> = {}
-					if (interfaceId === 'Media1') variableUpdates.media1_ip = ipAddress
-					if (interfaceId === 'Config1') variableUpdates.config1_ip = ipAddress
-					if (interfaceId === 'Media2') variableUpdates.media2_ip = ipAddress
-					this.setVariableValues(variableUpdates)
+					// Only publish for interfaces we declared a variable for; an
+					// unrecognised id would otherwise set a variable Companion
+					// never heard of.
+					if (hasIpVariable(interfaceId)) {
+						this.setVariableValues({ [interfaceVariableId(interfaceId, 'ip')]: ipAddress })
+					}
 					this.checkFeedbacks('interfaceIp')
 				}
-				if (macAddress) {
+				// The panel reports a MAC per interface, so pin the unqualified
+				// `mac_address` to Media1 rather than letting whichever reply landed
+				// last win, which made it non-deterministic.
+				if (macAddress && interfaceId === 'Media1') {
 					this.setVariableValues({ mac_address: macAddress })
 				}
-				if (interfaceId && macAddress) {
-					const variableUpdates: Record<string, string> = {}
-					if (interfaceId === 'Media1') variableUpdates.media1_mac_address = macAddress
-					if (interfaceId === 'Config1') variableUpdates.config1_mac_address = macAddress
-					if (interfaceId === 'Media2') variableUpdates.media2_mac_address = macAddress
-					if (interfaceId === 'Expansion1') variableUpdates.expansion1_mac_address = macAddress
-					this.setVariableValues(variableUpdates)
+				if (interfaceId && macAddress && this.knownInterfaces.includes(interfaceId)) {
+					this.setVariableValues({ [interfaceVariableId(interfaceId, 'mac_address')]: macAddress })
 				}
 			} else if (topic === '/NetworkStatus/FetchNetworkLinkStatusResponse') {
 				const body = data.body as {
@@ -771,33 +991,34 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 				const linkStatus = body.linkStatus
 				if (interfaceId && linkStatus) {
 					this.interfaceLinkStatuses.set(interfaceId, linkStatus)
-					const variableUpdates: Record<string, string> = {}
-					if (interfaceId === 'Media1') variableUpdates.media1_link_status = linkStatus
-					if (interfaceId === 'Config1') variableUpdates.config1_link_status = linkStatus
-					if (interfaceId === 'Media2') variableUpdates.media2_link_status = linkStatus
-					if (interfaceId === 'Expansion1') variableUpdates.expansion1_link_status = linkStatus
-					this.setVariableValues(variableUpdates)
+					if (this.knownInterfaces.includes(interfaceId)) {
+						this.setVariableValues({ [interfaceVariableId(interfaceId, 'link_status')]: linkStatus })
+					}
 					this.checkFeedbacks('interfaceLinkStatus')
 				}
 			} else if (topic === '/MediaPortAssignment/FetchMediaPortAssignmentResponse') {
-				const body = data.body as {
-					mediaPortAssignment?: {
-						media1ExternalPort?: string
-						media2ExternalPort?: string
-						media1Speed?: string
-						media2Speed?: string
-					}
-				}
-				if (body.mediaPortAssignment) {
-					// TODO(Peter): Consider adding feedbacks for interface link status
+				// The panel sends one `media<n>ExternalPort` / `media<n>Speed` pair per
+				// media port it actually has, so the key set names the media
+				// interfaces - two on an RSP-1232HL, more on a bigger model.
+				const body = data.body as { mediaPortAssignment?: Record<string, unknown> }
+				const assignment = body.mediaPortAssignment
+				if (assignment) {
+					const mediaInterfaces = mediaInterfacesFromAssignment(assignment)
+					this.noteInterfacesSeen(mediaInterfaces)
 					const variableUpdates: Record<string, string> = {}
-					if (body.mediaPortAssignment.media1ExternalPort)
-						variableUpdates.media1_external_port = body.mediaPortAssignment.media1ExternalPort
-					if (body.mediaPortAssignment.media2ExternalPort)
-						variableUpdates.media2_external_port = body.mediaPortAssignment.media2ExternalPort
-					if (body.mediaPortAssignment.media1Speed) variableUpdates.media1_speed = body.mediaPortAssignment.media1Speed
-					if (body.mediaPortAssignment.media2Speed) variableUpdates.media2_speed = body.mediaPortAssignment.media2Speed
+					for (const id of mediaInterfaces) {
+						const externalPort = assignment[mediaPortField(id, 'ExternalPort')]
+						const speed = assignment[mediaPortField(id, 'Speed')]
+						if (typeof externalPort === 'string' && externalPort)
+							variableUpdates[interfaceVariableId(id, 'external_port')] = externalPort
+						if (typeof speed === 'string' && speed) variableUpdates[interfaceVariableId(id, 'speed')] = speed
+						this.mediaPortAssignments.set(id, {
+							externalPort: typeof externalPort === 'string' ? externalPort : '',
+							speed: typeof speed === 'string' ? speed : DEFAULT_PORT_SPEED,
+						})
+					}
 					this.setVariableValues(variableUpdates)
+					this.checkFeedbacks('mediaExternalPort')
 				}
 			} else if (topic === '/DeviceInfo/FetchDeviceInfoResponse') {
 				const body = data.body as {
@@ -854,19 +1075,34 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 				const body = data.body as { networkSettings?: NetworkSettings }
 				this.networkSettings = body.networkSettings || null
 				this.log('info', `Network settings received: ${this.networkSettings ? 'OK' : 'null'}`)
-			} else if (topic === '/NetworkSettings/UpdateNetworkSettingsResponse') {
-				this.log('info', 'Network settings updated successfully')
-				// Immediately fetch fresh network settings data
-				this.fetchNetworkSettings()
-				this.fetchNetworkStatus('Media1')
-				this.fetchNetworkStatus('Config1')
-				this.fetchNetworkStatus('Media2')
-				// Update link status too just in case
-				this.fetchNetworkLinkStatus('Media1')
-				this.fetchNetworkLinkStatus('Config1')
-				this.fetchNetworkLinkStatus('Media2')
-				// Update media port assignment too just in case
+				// Authoritative list of every configurable interface on this panel.
+				// Expansion links never appear here, which is why they stay in the
+				// bootstrap set.
+				const declared = (this.networkSettings?.networkInterfaceSettings ?? [])
+					.map((iface) => iface.interfaceId)
+					.filter((id): id is string => typeof id === 'string' && id.length > 0)
+				this.noteInterfacesSeen(declared)
+			} else if (topic === '/MediaPortAssignment/UpdateMediaPortAssignmentResponse') {
+				// The panel reports the outcome here - confirmed 'Ok' on hardware.
+				// Without checking it a rejected change would look like a success and
+				// only the re-fetch below would quietly contradict it.
+				const result = (data.body as { result?: string }).result
+				if (result && result !== 'Ok') {
+					this.log('error', `Media port assignment rejected by the panel: ${result}`)
+				} else {
+					this.log('info', 'Media port assignment updated')
+				}
 				this.fetchMediaPortAssignment()
+			} else if (topic === '/NetworkSettings/UpdateNetworkSettingsResponse') {
+				const result = (data.body as { result?: string }).result
+				if (result && result !== 'Ok') {
+					this.log('error', `Network settings rejected by the panel: ${result}`)
+				} else {
+					this.log('info', 'Network settings updated successfully')
+				}
+				// Immediately fetch fresh network settings, status, link state and
+				// port assignment - all of it is stale the moment an address changes.
+				this.fetchAllNetworkStatus()
 			} else if (topic === '/NetworkStatus/NetworkStatusChanged') {
 				this.log('info', 'Network status changed')
 				const body = data.body as {
@@ -1118,6 +1354,45 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 
 	public fetchMediaPortAssignment(): void {
 		this.sendMessage('/MediaPortAssignment/FetchMediaPortAssignment', {})
+	}
+
+	/**
+	 * Map a media interface onto a physical ETH port.
+	 *
+	 * The panel replaces the whole assignment block, so every media interface
+	 * has to be sent every time - omitting one would clear it. We therefore
+	 * merge the requested change over the assignments last read back, exactly
+	 * as the panel's own UI does.
+	 */
+	public setMediaPortAssignment(interfaceId: string, externalPort: string, speed: string): void {
+		if (!this.mediaPortAssignments.has(interfaceId)) {
+			this.log('warn', `Media interface ${interfaceId} is not present on this panel`)
+			return
+		}
+		const mediaPortAssignment: Record<string, string> = {}
+		for (const [id, current] of this.mediaPortAssignments) {
+			const isTarget = id === interfaceId
+			mediaPortAssignment[mediaPortField(id, 'ExternalPort')] = isTarget ? externalPort : current.externalPort
+			mediaPortAssignment[mediaPortField(id, 'Speed')] = isTarget ? speed || DEFAULT_PORT_SPEED : current.speed
+		}
+		this.log('info', `Assigning ${interfaceId} to ${externalPort}`)
+		this.sendMessage('/MediaPortAssignment/UpdateMediaPortAssignment', { mediaPortAssignment })
+	}
+
+	/**
+	 * Refresh every network reading in one go: address and MAC, link state,
+	 * the settings block that setIpAddress edits, and the media port assignment.
+	 *
+	 * Covers whatever this panel reported having. The two fetches at the end
+	 * are also what drives discovery, so this doubles as the rescan.
+	 */
+	public fetchAllNetworkStatus(): void {
+		for (const interfaceId of this.knownInterfaces) {
+			this.fetchNetworkStatus(interfaceId)
+			this.fetchNetworkLinkStatus(interfaceId)
+		}
+		this.fetchNetworkSettings()
+		this.fetchMediaPortAssignment()
 	}
 
 	// Device methods
@@ -1668,6 +1943,427 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 		return level === undefined ? undefined : Math.round(level * 100)
 	}
 
+	/**
+	 * Last known live address per race control position, with the moment it was
+	 * confirmed. A resolve inside the TTL reuses it, so a burst of buttons does
+	 * not re-probe the network five times over.
+	 */
+	private raceControlResolved: Map<number, { session: number; ip: string; at: number }> = new Map()
+	/** In-flight resolves, so concurrent buttons for one seat share a single probe. */
+	private raceControlInFlight: Map<number, Promise<{ session: number; ip: string } | null>> = new Map()
+	/**
+	 * Address this connection resolved for the position it follows. Null until the
+	 * first resolve, and cleared before each reconnect so a session change is
+	 * picked up rather than reconnecting to an address the panel has left.
+	 */
+	private followedHost: string | null = null
+
+	/**
+	 * A configured number, or the default when it is absent or not usable.
+	 *
+	 * Companion only applies a field's default when a connection is CREATED, so a
+	 * connection that predates these fields stores nothing for them and they come
+	 * back as 0 or ''. `?? default` does not catch that - 0 is not nullish - so a
+	 * pre-existing connection would silently get base 0 / stride 0 and address
+	 * every seat as .1-.5. Treat anything not positive as "unset".
+	 */
+	private static configNumber(value: unknown, fallback: number): number {
+		const n = Number(value)
+		return Number.isFinite(n) && n > 0 ? n : fallback
+	}
+
+	private raceControlScheme(): RaceControlScheme {
+		return {
+			subnet: String(this.config.raceControlSubnet ?? '').trim() || DEFAULT_SCHEME.subnet,
+			base: RiedelRSP1232HLInstance.configNumber(this.config.raceControlBase, DEFAULT_SCHEME.base),
+			stride: RiedelRSP1232HLInstance.configNumber(this.config.raceControlStride, DEFAULT_SCHEME.stride),
+		}
+	}
+
+	private raceControlProbeTimeout(): number {
+		return Math.max(200, RiedelRSP1232HLInstance.configNumber(this.config.raceControlProbeMs, 1500))
+	}
+
+	/**
+	 * Is there a panel at this address?
+	 *
+	 * Deliberately a WebSocket handshake against /websocket rather than a bare TCP
+	 * connect. A TCP connect only proves something answers on the port, and these
+	 * subnets carry plenty that is not a panel - a web server in the same range
+	 * accepts the connection and would be mistaken for the live session, after
+	 * which we would aim identify and mute commands at it. Nothing but a panel
+	 * completes the upgrade. It costs about 70ms more, on cold resolves only.
+	 *
+	 * An address with nothing behind it does NOT fail fast: there is no RST to
+	 * collect, so it hangs until the timeout. That is why callers must race these
+	 * rather than await them one at a time.
+	 */
+	private async probeHost(ip: string, timeoutMs: number): Promise<boolean> {
+		return new Promise((resolve) => {
+			const socket = new WebSocket(`ws://${ip}:${this.config.port ?? 80}/websocket`)
+			let settled = false
+			const finish = (alive: boolean) => {
+				if (settled) return
+				settled = true
+				try {
+					socket.close()
+				} catch {
+					// already closing; nothing to do
+				}
+				resolve(alive)
+			}
+			const timer = setTimeout(() => finish(false), timeoutMs)
+			socket.once('open', () => {
+				clearTimeout(timer)
+				finish(true)
+			})
+			socket.once('error', () => {
+				clearTimeout(timer)
+				finish(false)
+			})
+		})
+	}
+
+	/**
+	 * Find the live address for a race control position.
+	 *
+	 * With an explicit session this is pure arithmetic - no network at all. With
+	 * SESSION_AUTO it races every session address for that seat and takes the
+	 * first to answer, which lands in ~150-400ms. Probing them in turn instead
+	 * would cost one full timeout per dead session before reaching the live one.
+	 *
+	 * The previously resolved session is tried first and, if it answers, wins
+	 * outright - a session rarely changes between two button presses.
+	 */
+	public async resolveRaceControlPanel(
+		position: number,
+		session: number,
+	): Promise<{ session: number; ip: string } | null> {
+		const scheme = this.raceControlScheme()
+		if (session !== SESSION_AUTO) {
+			return { session, ip: raceControlIp(scheme, position, session) }
+		}
+		const cached = this.raceControlResolved.get(position)
+		const ttl = Math.max(0, RiedelRSP1232HLInstance.configNumber(this.config.raceControlCacheMs, 20000))
+		if (cached && Date.now() - cached.at < ttl) {
+			return { session: cached.session, ip: cached.ip }
+		}
+		const existing = this.raceControlInFlight.get(position)
+		if (existing) return existing
+
+		const attempt = (async (): Promise<{ session: number; ip: string } | null> => {
+			const timeout = this.raceControlProbeTimeout()
+			const candidates = sessionCandidates(scheme, position)
+			// Put the last known session first so the common case settles on the
+			// very first answer rather than waiting on the whole race.
+			if (cached) {
+				const index = candidates.findIndex((c) => c.session === cached.session)
+				if (index > 0) candidates.unshift(...candidates.splice(index, 1))
+			}
+			const winner = await new Promise<{ session: number; ip: string } | null>((resolve) => {
+				let outstanding = candidates.length
+				let done = false
+				for (const candidate of candidates) {
+					void this.probeHost(candidate.ip, timeout).then((alive) => {
+						if (done) return
+						if (alive) {
+							done = true
+							resolve(candidate)
+							return
+						}
+						outstanding -= 1
+						if (outstanding === 0) resolve(null)
+					})
+				}
+			})
+			if (winner) {
+				this.raceControlResolved.set(position, { ...winner, at: Date.now() })
+				this.publishRaceControlVariables(position, winner)
+				this.log('info', `Race control panel ${position}: ${sessionLabel(winner.session)} online at ${winner.ip}`)
+			} else {
+				this.raceControlResolved.delete(position)
+				this.publishRaceControlVariables(position, null)
+				this.log('warn', `Race control panel ${position}: no session responded`)
+			}
+			return winner
+		})()
+
+		this.raceControlInFlight.set(position, attempt)
+		try {
+			return await attempt
+		} finally {
+			this.raceControlInFlight.delete(position)
+		}
+	}
+
+	/** Resolve every position at once, for a single refresh button or a poll. */
+	public async resolveAllRaceControlPanels(): Promise<void> {
+		await Promise.all(RACE_CONTROL_POSITIONS.map(async (p) => this.resolveRaceControlPanel(p.id, SESSION_AUTO)))
+		this.checkFeedbacks('raceControlSession')
+	}
+
+	/**
+	 * Move a race control position onto a different session.
+	 *
+	 * A session IS an address here - the panel has no session concept of its own -
+	 * so switching session means rewriting the panel's static IP. The panel could
+	 * be on any of its session addresses, so the live one is found first rather
+	 * than firing the change at all five candidates.
+	 *
+	 * Only the address is touched. Prefix, gateway, mask and DHCP flag are left
+	 * exactly as fetched: every session address for a position is inside the same
+	 * /24, so nothing else needs to move, and not touching them cannot break them.
+	 *
+	 * The connection dies as the change takes effect - we are talking to the panel
+	 * over the very address being rewritten - so a drop after the update is sent is
+	 * success, not failure.
+	 */
+	/**
+	 * Move a position to a session.
+	 *
+	 * Reports whether the panel actually MOVED, not merely whether the call
+	 * succeeded - a position already on the requested session is a success that
+	 * changed nothing. Callers need that distinction: the post-move reboot exists
+	 * to work around a firmware bug triggered BY the address change, so a panel
+	 * that never changed address must not be rebooted.
+	 */
+	public async setRaceControlSession(
+		position: number,
+		targetSession: number,
+	): Promise<{ ok: boolean; moved: boolean; ip: string }> {
+		const scheme = this.raceControlScheme()
+		const targetIp = raceControlIp(scheme, position, targetSession)
+		const current = await this.resolveRaceControlPanel(position, SESSION_AUTO)
+		if (!current) {
+			this.log('error', `Set Session: no panel responded for position ${position}; nothing to move`)
+			return { ok: false, moved: false, ip: targetIp }
+		}
+		if (current.ip === targetIp) {
+			this.log('info', `Set Session: position ${position} is already on ${sessionLabel(targetSession)}`)
+			return { ok: true, moved: false, ip: targetIp }
+		}
+		this.log(
+			'info',
+			`Set Session: moving position ${position} from ${sessionLabel(current.session)} (${current.ip}) ` +
+				`to ${sessionLabel(targetSession)} (${targetIp})`,
+		)
+		const ok = await this.rewriteInterfaceAddress(current.ip, targetIp)
+		// Either way the cached address is now wrong: on success the panel has
+		// moved, on failure we no longer trust what we think we know.
+		this.raceControlResolved.delete(position)
+		if (ok) {
+			this.publishRaceControlVariables(position, { session: targetSession, ip: targetIp })
+		} else {
+			this.publishRaceControlVariables(position, null)
+		}
+		return { ok, moved: ok, ip: targetIp }
+	}
+
+	/**
+	 * Wait for a panel to answer at an address, up to a bound.
+	 *
+	 * Uses the same WebSocket handshake as session resolution, so it only reports
+	 * success for something that is actually a panel.
+	 */
+	public async waitForPanel(ip: string, timeoutMs = 45000): Promise<boolean> {
+		const deadline = Date.now() + timeoutMs
+		while (Date.now() < deadline) {
+			if (await this.probeHost(ip, this.raceControlProbeTimeout())) return true
+			await new Promise((resolve) => setTimeout(resolve, 1000))
+		}
+		return false
+	}
+
+	/**
+	 * Reboot a panel at an arbitrary address.
+	 *
+	 * The panel drops the socket as it goes down, which is the expected outcome
+	 * rather than a failure.
+	 */
+	public async rebootDeviceAtIp(host: string): Promise<void> {
+		if (!host) {
+			this.log('warn', 'Reboot by IP: no host provided')
+			return
+		}
+		const socket = new WebSocket(`ws://${host}:${this.config.port ?? 80}/websocket`)
+		try {
+			await new Promise<void>((resolve, reject) => {
+				const timeout = setTimeout(() => reject(new Error('connection timeout')), 5000)
+				socket.once('open', () => {
+					clearTimeout(timeout)
+					resolve()
+				})
+				socket.once('error', (error) => {
+					clearTimeout(timeout)
+					reject(error)
+				})
+			})
+			socket.send(JSON.stringify({ topic: '/Reboot/RebootDevice', body: {} }))
+			this.log('info', `Reboot sent to ${host}`)
+			await new Promise((resolve) => setTimeout(resolve, 250))
+		} catch (error) {
+			this.log('error', `Reboot to ${host} failed: ${error}`)
+		} finally {
+			socket.close()
+		}
+	}
+
+	/**
+	 * Wait for each moved panel to come back, then reboot it.
+	 *
+	 * Deliberately a second pass rather than reboot-as-you-go: every panel is moved
+	 * first, then all of them are rebooted, so the fleet goes down and comes back in
+	 * one window instead of a rolling outage lasting one boot cycle per seat.
+	 */
+	public async rebootMovedPanels(moved: Array<{ position: number; ip: string }>): Promise<void> {
+		for (const { position, ip } of moved) {
+			const back = await this.waitForPanel(ip)
+			if (!back) {
+				this.log('error', `Reboot: position ${position} never returned at ${ip}; skipping its reboot`)
+				continue
+			}
+			await this.rebootDeviceAtIp(ip)
+		}
+	}
+
+	/**
+	 * Rewrite the IPv4 address of whichever interface on `host` currently answers
+	 * on `host`, leaving every other setting untouched.
+	 *
+	 * The interface is found by matching the address rather than assuming Media1,
+	 * so this keeps working on a panel wired through a different port.
+	 */
+	private async rewriteInterfaceAddress(host: string, newIp: string): Promise<boolean> {
+		const url = `ws://${host}:${this.config.port ?? 80}/websocket`
+		const socket = new WebSocket(url)
+		let updateSent = false
+		try {
+			await new Promise<void>((resolve, reject) => {
+				const timeout = setTimeout(() => reject(new Error('connection timeout')), 5000)
+				socket.once('open', () => {
+					clearTimeout(timeout)
+					resolve()
+				})
+				socket.once('error', (error) => {
+					clearTimeout(timeout)
+					reject(error)
+				})
+			})
+			const settings = await new Promise<NetworkSettings | null>((resolve) => {
+				const timeout = setTimeout(() => resolve(null), 5000)
+				socket.on('message', (data: WebSocket.Data) => {
+					try {
+						const message = JSON.parse(decodeWebSocketData(data)) as WebSocketMessage
+						if (message.topic !== '/NetworkSettings/FetchNetworkSettingsResponse') return
+						clearTimeout(timeout)
+						resolve((message.body as { networkSettings?: NetworkSettings }).networkSettings ?? null)
+					} catch {
+						// not JSON, or not ours - keep waiting for the real reply
+					}
+				})
+				socket.send(JSON.stringify({ topic: '/NetworkSettings/FetchNetworkSettings', body: {} }))
+			})
+			if (!settings) {
+				this.log('error', `Set Session: ${host} did not return its network settings`)
+				return false
+			}
+			const target = settings.networkInterfaceSettings.find((iface) => iface.ipv4Settings?.ipAddress === host)
+			if (!target) {
+				this.log(
+					'error',
+					`Set Session: no interface on ${host} reports that address, so there is nothing safe to rewrite`,
+				)
+				return false
+			}
+			if (target.dhcpActive) {
+				this.log('error', `Set Session: ${target.interfaceId} on ${host} is on DHCP; refusing to set a static address`)
+				return false
+			}
+			target.ipv4Settings.ipAddress = newIp
+			this.log('info', `Set Session: rewriting ${target.interfaceId} on ${host} to ${newIp}`)
+			socket.send(
+				JSON.stringify({ topic: '/NetworkSettings/UpdateNetworkSettings', body: { networkSettings: settings } }),
+			)
+			updateSent = true
+			// Give the panel a moment to apply it. It drops the connection as the
+			// address changes, which is the expected outcome.
+			await new Promise((resolve) => setTimeout(resolve, 500))
+			return true
+		} catch (error) {
+			if (updateSent) {
+				// The socket died after the update went out - that is the address
+				// change landing, not a failure.
+				this.log('info', `Set Session: ${host} dropped the connection after the update, as expected`)
+				return true
+			}
+			this.log('error', `Set Session: ${host} failed: ${error}`)
+			return false
+		} finally {
+			socket.close()
+		}
+	}
+
+	/** Last resolved address for a position, without touching the network. */
+	public getRaceControlResolved(position: number): { session: number; ip: string } | undefined {
+		const cached = this.raceControlResolved.get(position)
+		return cached ? { session: cached.session, ip: cached.ip } : undefined
+	}
+
+	private publishRaceControlVariables(position: number, resolved: { session: number; ip: string } | null): void {
+		const prefix = positionVariablePrefix(position)
+		this.setVariableValues({
+			[`${prefix}ip`]: resolved?.ip ?? '',
+			[`${prefix}session`]: resolved ? sessionLabel(resolved.session) : 'Offline',
+		})
+		this.checkFeedbacks('raceControlSession')
+	}
+
+	/** Interfaces this panel reported having, in display order. */
+	public getKnownInterfaces(): string[] {
+		return [...this.knownInterfaces]
+	}
+
+	/** Interfaces that can be given an IP address (everything but expansion links). */
+	public getConfigurableInterfaces(): string[] {
+		return this.knownInterfaces.filter((id) => hasIpVariable(id))
+	}
+
+	/** Media interfaces, which are the ones with a physical port assignment. */
+	public getMediaInterfaces(): string[] {
+		return this.knownInterfaces.filter((id) => isMediaInterface(id))
+	}
+
+	/** Physical ETH port currently assigned to a media interface, if known. */
+	public getMediaExternalPort(interfaceId: string): string | undefined {
+		return this.mediaPortAssignments.get(interfaceId)?.externalPort
+	}
+
+	/**
+	 * Record interfaces the panel has told us about. Anything new gets its
+	 * variables defined and defaulted, and the dropdowns that offer interfaces
+	 * are rebuilt so they only ever list ports this panel really has.
+	 */
+	private noteInterfacesSeen(interfaceIds: string[]): void {
+		const merged = sortInterfaces([...this.knownInterfaces, ...interfaceIds])
+		if (merged.join(',') === this.knownInterfaces.join(',')) return
+		const added = merged.filter((id) => !this.knownInterfaces.includes(id))
+		this.knownInterfaces = merged
+		this.setVariableDefinitions(getVariableDefinitions(this.knownPanels, this.knownInterfaces))
+		// Only the new ones, so a rescan never wipes a reading we already have.
+		if (added.length > 0) this.setVariableValues(getInterfaceDefaultValues(added))
+		this.setActionDefinitions(getActions(this))
+		this.setFeedbackDefinitions(getFeedbacks(this))
+		this.setPresetDefinitions(getPresets(this.knownInterfaces))
+		this.log('info', `Interfaces detected: ${this.knownInterfaces.join(', ')}`)
+		if (added.length > 0) {
+			// Newly discovered interfaces have no readings yet.
+			for (const id of added) {
+				this.fetchNetworkStatus(id)
+				this.fetchNetworkLinkStatus(id)
+			}
+		}
+	}
+
 	/** Panels currently known to be attached (always includes the master, 0). */
 	public getKnownPanels(): number[] {
 		return [...this.knownPanels]
@@ -1680,12 +2376,24 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 	private notePanelSeen(panelId: number): void {
 		if (this.knownPanels.includes(panelId)) return
 		this.knownPanels = [...this.knownPanels, panelId].sort((a, b) => a - b)
-		this.refreshPanelVariables()
+		// Panels are discovered one display frame at a time, so a panel with two
+		// expansions arrives as three separate discoveries seconds apart. Rebuilding
+		// the whole variable set on each one makes Companion re-resolve every
+		// reference three times over, on every reconnect. Coalesce the burst.
+		this.schedulePanelVariableRefresh()
+	}
+
+	private schedulePanelVariableRefresh(): void {
+		if (this.panelRefreshTimer) clearTimeout(this.panelRefreshTimer)
+		this.panelRefreshTimer = setTimeout(() => {
+			this.panelRefreshTimer = null
+			this.refreshPanelVariables()
+		}, PANEL_DISCOVERY_DEBOUNCE_MS)
 	}
 
 	/** Redefine variables so newly discovered expansion panels get their own set. */
 	private refreshPanelVariables(): void {
-		this.setVariableDefinitions(getVariableDefinitions(this.knownPanels))
+		this.setVariableDefinitions(getVariableDefinitions(this.knownPanels, this.knownInterfaces))
 		this.setVariableValues({ panels: this.knownPanels.join(','), panel_count: String(this.knownPanels.length) })
 		this.log('info', `Panels detected: ${this.knownPanels.join(', ')}`)
 	}
@@ -1836,4 +2544,4 @@ export class RiedelRSP1232HLInstance extends InstanceBase<DeviceConfig> {
 	}
 }
 
-runEntrypoint(RiedelRSP1232HLInstance, [])
+runEntrypoint(RiedelRSP1232HLInstance, upgradeScripts)

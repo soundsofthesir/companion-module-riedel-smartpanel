@@ -1,5 +1,6 @@
 import { Regex, type SomeCompanionConfigField } from '@companion-module/base'
 import { PANEL_CHOICES } from './panels.js'
+import { DEFAULT_SCHEME, POSITION_CHOICES } from './racecontrol.js'
 
 export interface DeviceConfig {
 	bonjourHost?: string
@@ -16,6 +17,32 @@ export interface DeviceConfig {
 	gangSourceKey?: number
 	gangTargetPanel?: number
 	gangTargetKeys?: string
+	enableRaceControl?: boolean
+	raceControlSubnet?: string
+	raceControlBase?: number
+	raceControlStride?: number
+	raceControlProbeMs?: number
+	raceControlCacheMs?: number
+	followRaceControlPosition?: boolean
+	raceControlPosition?: number
+}
+
+/**
+ * Default value for every config field that declares one, keyed by field id.
+ *
+ * Derived from getConfigFields() rather than written out again, so it cannot
+ * drift from the fields themselves. Used by the upgrade script to backfill
+ * connections created before a field existed - see upgrades.ts.
+ */
+export function getConfigDefaults(): Record<string, unknown> {
+	const defaults: Record<string, unknown> = {}
+	for (const field of getConfigFields()) {
+		const candidate = field as { id?: string; default?: unknown }
+		if (candidate.id && candidate.default !== undefined) {
+			defaults[candidate.id] = candidate.default
+		}
+	}
+	return defaults
 }
 
 export function getConfigFields(): SomeCompanionConfigField[] {
@@ -32,6 +59,7 @@ export function getConfigFields(): SomeCompanionConfigField[] {
 			id: 'bonjourHost',
 			label: 'Device',
 			width: 8,
+			isVisible: (options) => options['followRaceControlPosition'] !== true,
 		},
 		{
 			type: 'static-text',
@@ -48,7 +76,7 @@ export function getConfigFields(): SomeCompanionConfigField[] {
 			width: 8,
 			default: '',
 			regex: Regex.IP,
-			isVisible: (options) => !options['bonjourHost'],
+			isVisible: (options) => !options['bonjourHost'] && options['followRaceControlPosition'] !== true,
 		},
 		{
 			type: 'number',
@@ -103,7 +131,10 @@ export function getConfigFields(): SomeCompanionConfigField[] {
 			label: 'RRCS Port',
 			width: 4,
 			default: 8193,
-			min: 1,
+			// 0 means unset, matching artistNode/artistPort. With min:1 any
+			// connection saved without an explicit port rendered as an invalid 0
+			// and could not be saved at all.
+			min: 0,
 			max: 65535,
 		},
 		{
@@ -171,6 +202,106 @@ export function getConfigFields(): SomeCompanionConfigField[] {
 			width: 6,
 			default: '1-8',
 			isVisible: (options) => options['enableKeyEvents'] === true && options['enableRotaryGang'] === true,
+		},
+		// --- Race control session addressing (optional) ---
+		// A race control seat keeps its position across championships but each
+		// championship has its own address. With this on, a button targets the seat
+		// and the module finds the session that is actually online.
+		{
+			type: 'static-text',
+			id: 'racecontrol-info',
+			width: 12,
+			label: 'Race Control Sessions (optional)',
+			value:
+				'For installations where one seat has a different IP per championship, addressed as ' +
+				'&lt;subnet&gt;.(base + (position-1) x stride + session). Session numbers are 1-5 in the order ' +
+				'listed in the Session dropdown. Leave off unless your site is addressed this way.',
+		},
+		{
+			type: 'checkbox',
+			id: 'enableRaceControl',
+			label: 'Enable race control session addressing',
+			width: 12,
+			default: false,
+		},
+		// One connection that follows a seat, instead of one per seat x session.
+		// The address is resolved at connect time and again before every reconnect,
+		// so a session change is picked up by the normal reconnect path.
+		{
+			type: 'checkbox',
+			id: 'followRaceControlPosition',
+			label: 'This connection follows a race control position (resolves its own address)',
+			width: 12,
+			default: false,
+			isVisible: (options) => options['enableRaceControl'] === true,
+		},
+		{
+			type: 'dropdown',
+			id: 'raceControlPosition',
+			label: 'Position this connection follows',
+			width: 12,
+			default: 1,
+			choices: POSITION_CHOICES,
+			isVisible: (options) => options['enableRaceControl'] === true && options['followRaceControlPosition'] === true,
+		},
+		{
+			type: 'static-text',
+			id: 'followRaceControl-info',
+			width: 12,
+			label: '',
+			value:
+				'With this on, the Panel IP above is ignored - the module finds whichever session address is ' +
+				'live for this position and connects there, re-resolving whenever the link drops. One ' +
+				'connection per seat replaces one per seat and session.',
+			isVisible: (options) => options['enableRaceControl'] === true && options['followRaceControlPosition'] === true,
+		},
+		{
+			type: 'textinput',
+			id: 'raceControlSubnet',
+			label: `Subnet (first three octets, blank = ${DEFAULT_SCHEME.subnet})`,
+			width: 6,
+			default: DEFAULT_SCHEME.subnet,
+			isVisible: (options) => options['enableRaceControl'] === true,
+		},
+		{
+			type: 'number',
+			id: 'raceControlBase',
+			label: `Base octet (0 = default ${DEFAULT_SCHEME.base})`,
+			width: 3,
+			default: 200,
+			min: 0,
+			max: 255,
+			isVisible: (options) => options['enableRaceControl'] === true,
+		},
+		{
+			type: 'number',
+			id: 'raceControlStride',
+			label: `Octets per position (0 = default ${DEFAULT_SCHEME.stride})`,
+			width: 3,
+			default: 10,
+			min: 0,
+			max: 50,
+			isVisible: (options) => options['enableRaceControl'] === true,
+		},
+		{
+			type: 'number',
+			id: 'raceControlProbeMs',
+			label: 'Probe timeout (ms), 0 = default 1500 - a live panel answers in well under 500ms',
+			width: 6,
+			default: 1500,
+			min: 0,
+			max: 10000,
+			isVisible: (options) => options['enableRaceControl'] === true,
+		},
+		{
+			type: 'number',
+			id: 'raceControlCacheMs',
+			label: 'Re-use a resolved session for (ms)',
+			width: 6,
+			default: 20000,
+			min: 0,
+			max: 600000,
+			isVisible: (options) => options['enableRaceControl'] === true,
 		},
 	]
 }

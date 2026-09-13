@@ -6,7 +6,7 @@ Bitfocus Companion module for controlling Riedel Smart Panels via WebSocket.
 
 ### Actions
 
-- **Network Configuration**: Set IP addresses for Media1, Config1, and Media2 interfaces
+- **Network Configuration**: Set IP addresses, and map media interfaces onto physical ETH ports
 - **Device Control**: Reboot device, fetch device info
 - **Health & Alarms**: Monitor health status, active alarms, and alarm history
 - **PTP (Precision Time Protocol)**: View and configure PTP settings (domain, hybrid mode, receiver-only mode)
@@ -37,7 +37,7 @@ Bitfocus Companion module for controlling Riedel Smart Panels via WebSocket.
 | `media2_ip`             | Media2 interface IP address          |
 | `device_name`           | Device name                          |
 | `firmware_version`      | Firmware version                     |
-| `mac_address`           | MAC address                          |
+| `mac_address`           | Panel MAC address (Media1 interface) |
 | `health_status`         | Current health status                |
 | `alarm_count`           | Number of active alarms              |
 | `ptp_status`            | PTP synchronization status           |
@@ -73,13 +73,54 @@ Bitfocus Companion module for controlling Riedel Smart Panels via WebSocket.
 | Panel IP Address | IP address of the Smart Panel | -       |
 | WebSocket Port   | WebSocket port (usually 80)   | 80      |
 
+## Race Control Sessions
+
+Optional. For sites where one race control seat has a different IP per
+championship (`<subnet>.(base + (position-1) x stride + session)`), the module can
+resolve which session is actually online and target it, instead of firing one
+action per candidate address.
+
+A dead address does not refuse the connection, so stacking five actions for one
+seat costs around 20 seconds. Racing the candidates resolves all five positions in
+about 150ms. Sessions are resolved per position, because positions do sit on
+different sessions.
+
+A connection can also **follow a position** rather than an IP: it resolves the live
+session address itself and re-resolves on every reconnect, so one connection per
+seat replaces one per seat and session while keeping variables, feedbacks and key
+monitoring. A panel that changes IP sends no FIN, so the keepalive is what notices -
+measured at about 55s end to end.
+
+Because the panel has no session concept of its own, **Set Session** moves a
+position between championships by rewriting its static IP - changing only the
+address, on whichever interface answers on it, and leaving mask, gateway and prefix
+alone.
+
+Seat names, session names and the address scheme are site-specific and are not in
+this repo. They come from an optional site profile: copy
+`site-profile.example.json` to `~/.riedel-smartpanel/site-profile.json`, or point
+`$SMARTPANEL_SITE_PROFILE` at it, and restart Companion. Without one the module
+uses generic `Position 1` / `Session 1` labels, which is what the published build
+ships with.
+
+See [companion/HELP.md](./companion/HELP.md#race-control-sessions) for the address
+table, the site profile, actions and variables.
+
 ## Network Interfaces
 
-The Smart Panel has three network interfaces:
+The module discovers a panel's interfaces on connect rather than assuming a fixed
+set, so dropdowns, variables and presets list only what the device really has. An
+RSP-1232HL reports `Config1`, `Media1` and `Media2`, plus the `Expansion1` link
+(MAC and link state only, no IP).
 
-- **Media1**: Primary media network interface
-- **Config1**: Configuration interface
-- **Media2**: Secondary media interface
+Each interface exposes `<interface>_ip`, `<interface>_mac_address` and
+`<interface>_link_status`; media interfaces add `<interface>_speed` and
+`<interface>_external_port`.
+
+`Media1`/`Media2` are _logical_ interfaces mapped onto _physical_ ports: **ETH1**
+and **ETH2** are RJ45, **ETH3** and **ETH4** are SFP. Use **Set Media Port
+Assignment** to change the mapping - note that moving the port carrying your
+control connection will drop it.
 
 See also [companion/HELP.md](./companion/HELP.md) for full action and feedback details.
 
@@ -93,22 +134,22 @@ The **Artist / RRCS** section of the connection config unlocks a second route. R
 
 **It is a blind toggle by necessity.** Artist provides no way to read per-key mute state, so the action cannot compare against anything - it flips whatever the key currently is. This is why it is named and described separately from the state-aware panel actions rather than folded into them:
 
-| | Set Key Mute (state-aware) | Toggle Key Mute on ANY Page |
-| --- | --- | --- |
-| Route | the panel, directly | Artist (RRCS) |
-| Reaches | displayed page only | **any page, any expansion panel** |
-| Reads state first | **yes** - only actuates when it differs | no |
-| Safe to repeat | **yes**, idempotent | no, each press flips it |
+|                   | Set Key Mute (state-aware)              | Toggle Key Mute on ANY Page       |
+| ----------------- | --------------------------------------- | --------------------------------- |
+| Route             | the panel, directly                     | Artist (RRCS)                     |
+| Reaches           | displayed page only                     | **any page, any expansion panel** |
+| Reads state first | **yes** - only actuates when it differs | no                                |
+| Safe to repeat    | **yes**, idempotent                     | no, each press flips it           |
 
 Prefer the state-aware action whenever the key is on the displayed page.
 
 ### Configuration
 
-| Field | Value |
-| --- | --- |
-| RRCS Host | Artist gateway running RRCS. Leave blank to disable the feature |
-| RRCS Port | usually `8193` |
-| Artist Node / Artist Port | **leave at 0** and let the module discover them |
+| Field                     | Value                                                           |
+| ------------------------- | --------------------------------------------------------------- |
+| RRCS Host                 | Artist gateway running RRCS. Leave blank to disable the feature |
+| RRCS Port                 | usually `8193`                                                  |
+| Artist Node / Artist Port | **leave at 0** and let the module discover them                 |
 
 **Node/Port are discovered automatically.** Set the RRCS host, leave both addresses at `0`, and on the next connect the module looks the panel up in Artist **by name** and saves what it finds into the connection - so it happens once, not on every restart. This needs _Monitor key presses_ enabled, because that is how the panel reports its own name.
 

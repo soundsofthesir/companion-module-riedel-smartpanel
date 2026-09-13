@@ -27,11 +27,15 @@ This module requires the panel to be running firmware version 2.0.0 or later. Ea
 ### Network Configuration
 
 - **Set IP Address**: Change the IP address of a network interface
-  - Interface: Config1, Media1, or Media2
+  - Interface: whichever interfaces the panel reports (Config1, Media1, Media2 on an RSP-1232HL)
   - IP Address: New IP address
   - Subnet Mask: Network mask
   - Gateway: Default gateway
   - DHCP: Enable/disable DHCP
+- **Set Media Port Assignment**: Map a media interface onto a physical ETH port
+  - Media Interface: a media interface the panel reported (Media1/Media2 on an RSP-1232HL)
+  - External Port: ETH1, ETH2 (RJ45) or ETH3, ETH4 (SFP)
+  - Speed: `Auto` unless you have a reason to pin it
 
 ### Device Control
 
@@ -87,23 +91,23 @@ Everything above works on the **currently displayed shift page** only, because i
 
 - **Toggle Key Mute on ANY Page (via Artist/RRCS - blind toggle)**: toggles mute on any page, any expansion panel.
 
-> **This is a blind toggle, and that is not a limitation of the module.** Artist exposes no way to *read* per-key mute state, so there is nothing to compare against - the action flips whatever the key currently is. It cannot be made idempotent, and pressing it twice returns to the start. Where the key is on the page the panel is showing, use **Set Key Mute (state-aware)** instead and you get the idempotent behaviour.
+> **This is a blind toggle, and that is not a limitation of the module.** Artist exposes no way to _read_ per-key mute state, so there is nothing to compare against - the action flips whatever the key currently is. It cannot be made idempotent, and pressing it twice returns to the start. Where the key is on the page the panel is showing, use **Set Key Mute (state-aware)** instead and you get the idempotent behaviour.
 
-| | Set Key Mute (state-aware) | Toggle Key Mute on ANY Page |
-| --- | --- | --- |
-| Route | the panel, directly | Artist (RRCS) |
-| Reaches | the displayed page only | **any page, any expansion panel** |
-| Reads state first | **yes** - only actuates when it differs | no - blind toggle |
-| Safe to repeat | **yes**, idempotent | no, each press flips it |
-| Needs | panel IP | Artist section in config |
+|                   | Set Key Mute (state-aware)              | Toggle Key Mute on ANY Page       |
+| ----------------- | --------------------------------------- | --------------------------------- |
+| Route             | the panel, directly                     | Artist (RRCS)                     |
+| Reaches           | the displayed page only                 | **any page, any expansion panel** |
+| Reads state first | **yes** - only actuates when it differs | no - blind toggle                 |
+| Safe to repeat    | **yes**, idempotent                     | no, each press flips it           |
+| Needs             | panel IP                                | Artist section in config          |
 
 **Setup.** Fill in the **Artist / RRCS** section of the connection config:
 
-| Field | Value |
-| --- | --- |
-| RRCS Host | the Artist gateway running RRCS (leave blank to disable the feature entirely) |
-| RRCS Port | usually `8193` |
-| Artist Node / Artist Port | **leave at 0** - see below |
+| Field                     | Value                                                                         |
+| ------------------------- | ----------------------------------------------------------------------------- |
+| RRCS Host                 | the Artist gateway running RRCS (leave blank to disable the feature entirely) |
+| RRCS Port                 | usually `8193`                                                                |
+| Artist Node / Artist Port | **leave at 0** - see below                                                    |
 
 **You should not need to type Node/Port.** Set the host, leave both at `0`, and on the next connect the module looks this panel up in Artist **by name** and saves the address into the connection. It needs _Monitor key presses_ enabled, since that is how the panel reports its name.
 
@@ -118,7 +122,7 @@ Each key has its own rotary encoder that sets that conference's listen level.
 - **Adjust Key Volume**: Turn one key's encoder by a number of detents. Positive turns up, negative down.
 - **Adjust Volume on Multiple Keys (ganged trim)**: Trim a whole group by the same amount in one action — `1-8`, `1,3,5-7`. Every key moves together over a single connection.
 
-> **Volume is relative, not absolute.** The panel has no "set volume to X" command, and `leverKeysRotary.stepsTurned` reports the *last turn*, not a position. So these actions nudge; they do not set. That is usually what you want for a group — a trim moves everything together and **preserves the balance** between the keys, rather than flattening them to one level. Roughly **40 detents** covers the full range (~2.5% per detent).
+> **Volume is relative, not absolute.** The panel has no "set volume to X" command, and `leverKeysRotary.stepsTurned` reports the _last turn_, not a position. So these actions nudge; they do not set. That is usually what you want for a group — a trim moves everything together and **preserves the balance** between the keys, rather than flattening them to one level. Roughly **40 detents** covers the full range (~2.5% per detent).
 
 #### Ganging a physical rotary to a group
 
@@ -208,13 +212,17 @@ The panel exposes **no mute field** anywhere in its API — but it _renders_ a r
 | `config1_link_status`          | Config1 interface link status                                       |
 | `media2_link_status`           | Media2 interface link status                                        |
 | `expansion1_link_status`       | expansion1 interface link status                                    |
+| `media1_speed`                 | Media1 port speed setting                                           |
+| `media2_speed`                 | Media2 port speed setting                                           |
+| `media1_external_port`         | Physical ETH port assigned to Media1                                |
+| `media2_external_port`         | Physical ETH port assigned to Media2                                |
 | `device_name`                  | Device name                                                         |
 | `firmware_version`             | Firmware version                                                    |
 | `headset_a_connector_type`     | Headset A connector type                                            |
 | `headset_b_connector_type`     | Headset B connector type                                            |
 | `panel_type`                   | Panel type                                                          |
 | `serial_number`                | Serial number                                                       |
-| `mac_address`                  | MAC address                                                         |
+| `mac_address`                  | Panel MAC address (the Media1 interface)                            |
 | `health_status`                | Current health status                                               |
 | `alarm_count`                  | Number of active alarms                                             |
 | `ptp_status`                   | PTP synchronization status                                          |
@@ -243,25 +251,230 @@ The panel exposes **no mute field** anywhere in its API — but it _renders_ a r
 
 Key state exists once per panel. The **master panel has no prefix**, so existing buttons keep working unchanged; **expansion panels use `p<N>_`**:
 
-| Variable                      | Description                                        |
-| ----------------------------- | -------------------------------------------------- |
-| `key_5_muted`                 | Master panel, key 5 muted (`true`/`false`)         |
-| `key_5_volume`                | Master panel, key 5 volume (0–100, empty if unassigned) |
-| `muted_keys` / `muted_count`  | Master panel summary                               |
-| `volume_levels`               | Master panel `key:percent,...`                     |
-| `p2_key_5_muted`              | **Expansion Panel 2**, key 5 muted                 |
-| `p2_muted_keys`               | Expansion Panel 2 summary                          |
-| `panels` / `panel_count`      | Which panels were detected                         |
+| Variable                     | Description                                             |
+| ---------------------------- | ------------------------------------------------------- |
+| `key_5_muted`                | Master panel, key 5 muted (`true`/`false`)              |
+| `key_5_volume`               | Master panel, key 5 volume (0–100, empty if unassigned) |
+| `muted_keys` / `muted_count` | Master panel summary                                    |
+| `volume_levels`              | Master panel `key:percent,...`                          |
+| `p2_key_5_muted`             | **Expansion Panel 2**, key 5 muted                      |
+| `p2_muted_keys`              | Expansion Panel 2 summary                               |
+| `panels` / `panel_count`     | Which panels were detected                              |
 
 Variables for an expansion panel appear once that panel is detected — the module asks the device which panels are attached when it connects.
 
+## Race Control Sessions
+
+For installations where one seat has a different IP per championship. Enable it in
+the connection config and set the scheme; addresses are built as:
+
+```
+<subnet>.(base + (position - 1) x stride + session)
+```
+
+With the built-in defaults (`10.0.0`, base 200, stride 10) that gives:
+
+| Position | Session 1 | Session 2 | Session 3 | Session 4 | Session 5 |
+| -------- | --------- | --------- | --------- | --------- | --------- |
+| 1        | .201      | .202      | .203      | .204      | .205      |
+| 2        | .211      | .212      | .213      | .214      | .215      |
+| 3        | .221      | .222      | .223      | .224      | .225      |
+| 4        | .231      | .232      | .233      | .234      | .235      |
+| 5        | .241      | .242      | .243      | .244      | .245      |
+
+Those are placeholders. Your own subnet, seat names and session names come from a
+[site profile](#site-profile).
+
+This applies to race control seats only. Panels belonging to engineers outside
+race control have fixed addresses with no session dimension, and want a normal
+connection each.
+
+Only one address per position is live at a time. **Sessions are resolved per
+position, not globally** - positions genuinely do sit on different sessions.
+
+### Site profile
+
+The subnet, base and stride are connection config fields. The names in the
+dropdowns are not: they come from an optional site profile, so no site's
+addressing or seat names are in the published module and you set them once per
+machine rather than once per connection.
+
+Copy `site-profile.example.json` to either
+
+- the path given in `$SMARTPANEL_SITE_PROFILE`, or
+- `~/.riedel-smartpanel/site-profile.json`
+
+and restart Companion. On init the connection log reports which file it loaded,
+or `built-in defaults` if it found none.
+
+Anything missing or malformed falls back to the built-in value and logs a warning
+rather than refusing to start. One constraint to watch: the highest session id
+must be below the stride, or two adjacent seats resolve to the same address. The
+log says so if they do.
+
+The file is gitignored. Keeping it out of the repo is what lets the module be
+handed to Bitfocus or Riedel as it stands.
+
+### Why not just stack one action per session
+
+Because a dead address does not refuse the connection - there is no host, so it
+hangs until the timeout. Five stacked actions for one seat cost **~20 seconds**,
+with the real command landing about 10s in. Resolving instead races all five
+candidates and takes the first to answer: **~150ms for all five positions**.
+
+The probe is a WebSocket handshake, not a plain TCP connect, because these subnets
+carry devices that are not panels - a web server in the same range would accept a
+TCP connection and be mistaken for the live session.
+
+### One connection per seat (follow a position)
+
+Normally a connection is pinned to one IP, so a seat needs one connection per
+session and all but one sit in Connection Failure. Instead, tick **This connection
+follows a race control position** and pick the position. The connection then:
+
+- resolves which session address is live and connects there, ignoring Panel IP
+- re-resolves before every reconnect, so a session change is picked up by the
+  normal reconnect path
+- publishes the session it latched onto as `followed_session`
+
+That gives **one connection per seat instead of one per seat and session**, while
+keeping everything a real connection provides - variables, feedbacks, key-press
+monitoring and a meaningful status light.
+
+How long a changeover takes to follow: when a panel changes its own IP it sends no
+FIN or RST, so the old socket is left half-open and looks connected. The 30s
+keepalive is what notices; measured end to end, a followed connection re-resolves
+and reconnects about **55 seconds** after the panel moves. Between sessions, when
+no address for a seat answers, the connection reports `No session online for
+position N` and keeps retrying on the usual cadence.
+
+Panels outside race control have fixed addresses and want a normal connection
+each - leave this off for them.
+
+### Seeing whether key monitoring is alive
+
+`connection_status` only describes the main link. Key events ride a second
+`/live-view` connection, and if that dies the connection still shows green while
+key presses silently stop being recognised - a trigger's Test button keeps working,
+because Test bypasses the event and condition.
+
+Two things make that visible:
+
+|                                 |                                                             |
+| ------------------------------- | ----------------------------------------------------------- |
+| `key_monitor_status`            | `Connected`, `Disconnected`, or `Off` (monitoring disabled) |
+| **Key Monitor Active** feedback | colour a button when monitoring is NOT running              |
+
+Put the feedback on a button next to the session controls; if key chords stop
+working, that button tells you immediately whether the cause is the key link
+rather than the trigger.
+
+The live-view link is also kept alive with a WebSocket protocol ping, so a
+half-open socket is detected and reconnected instead of staying dead. A panel that
+never answers pings is left alone rather than being disconnected repeatedly.
+
+### Rebooting after a session change
+
+Both Set Session actions have a **Reboot each moved panel once it returns** option,
+off by default. It exists for a firmware bug: the always-on volume bars can vanish
+after an IP change and only come back after a reboot.
+
+- Only panels that **actually moved** are rebooted. A position already on the
+  requested session never changed address, so it does not have the bug and is
+  left alone.
+- Panels are all moved first, then all rebooted, so the fleet goes down and comes
+  back in one window instead of a rolling outage of one boot cycle per seat.
+- The module waits for each moved panel to answer at its new address before
+  rebooting it, bounded at 45s. A panel that never returns is logged and skipped
+  rather than stalling the rest.
+
+To have both a with-reboot and a without-reboot chord, use two sets of triggers
+with different modifier keys and tick the box on only one set. Add an inverted
+condition for the other modifier to each so holding both fires neither.
+
+### Changing session
+
+The panel has no session concept of its own - there is no session topic in its API.
+A session **is** an address, so moving a position between championships means
+rewriting that panel's static IP.
+
+- **Race Control: Set Session** - move one position onto a session
+- **Race Control: Set Session (All Positions)** - the changeover; moves all five
+
+Both find where each panel actually is first, so they work no matter which session
+it started on. That is what replaces firing the change at all five candidate
+addresses.
+
+What they do and do not touch:
+
+- Only `ipAddress` changes. Prefix, gateway, mask and the DHCP flag are written
+  back exactly as the panel reported them - every session address for a position
+  is inside the same /24, so nothing else has to move.
+- The interface is identified by **matching the address you reached the panel on**,
+  not by assuming Media1, so a panel patched through a different port still works.
+- A position already on the requested session is left alone.
+- A DHCP interface is refused rather than pinned to a static address.
+- The panel drops off the network as the change applies and returns on the new
+  address. A disconnect after the update is sent is treated as success.
+- Both actions have a confirm checkbox, like Reboot.
+
+All Positions moves panels one at a time on purpose - five panels renumbering
+simultaneously on one /24 is harder to unpick than five that moved in order.
+
+### Other actions
+
+- **Race Control: Resolve Session** - find the live address for one position and
+  publish it to `rc_panel<n>_ip` / `rc_panel<n>_session`
+- **Race Control: Resolve All Sessions** - refresh all five at once
+- **Race Control: Flash Identify** - resolve and flash in one step
+
+### Using it with any other action
+
+`Resolve Session` publishes the address as a variable, so it composes with every
+`(Custom IP)` action. Put two actions on a button:
+
+1. **Race Control: Resolve Session** - Position: Panel 1
+2. any `(Custom IP)` action, with Panel IP set to `$(riedel-smartpanel:rc_panel1_ip)`
+
+A resolved session is reused for 20s by default, so the second press costs nothing.
+Concurrent buttons aimed at one seat share a single probe.
+
+### Variables
+
+| Variable                 | Description                                   |
+| ------------------------ | --------------------------------------------- |
+| `rc_panel1_ip`           | Resolved IP of position 1, empty when offline |
+| `rc_panel1_session`      | Online session for position 1, or `Offline`   |
+| ...through `rc_panel5_*` |                                               |
+
 ## Network Interfaces
 
-The Smart Panel has three network interfaces:
+The module **discovers** a panel's interfaces when it connects rather than assuming
+a fixed set, so interface dropdowns, variables and presets only ever list ports the
+device actually has. Discovery comes from two responses:
 
-- **Media1**: Main network interface (typically for control/media)
+- `/NetworkSettings/FetchNetworkSettings` names every configurable interface
+- `/MediaPortAssignment/FetchMediaPortAssignment` names the media interfaces and
+  the physical port each is mapped onto
+
+An RSP-1232HL reports:
+
 - **Config1**: Configuration network interface
+- **Media1**: Main network interface (typically for control/media)
 - **Media2**: Secondary media network interface
+- **Expansion1**: Link to attached expansion panels. Never appears in network
+  settings, so it is always probed; reports MAC and link state only, no IP.
+
+### Logical interfaces vs physical ports
+
+`Media1` and `Media2` are _logical_ interfaces. Each is assigned to one of the four
+_physical_ ports - **ETH1** and **ETH2** are RJ45, **ETH3** and **ETH4** are SFP.
+A panel shipped with Media2 on ETH4 is normal. Read the current mapping from
+`media<n>_external_port`, and change it with **Set Media Port Assignment**.
+
+> The panel replaces the whole assignment block on every update, so the action
+> re-sends the other media interfaces unchanged. Reassigning the port that
+> carries your control connection will drop it.
 
 ## Troubleshooting
 
@@ -286,7 +499,7 @@ The panel's `/live-view` WebSocket (same host/port as the main `/websocket`) is 
 
 - `/LiveView/LeverStateChanged` — `{ panelId, keyId, leverState }`, `leverState` ∈ `Up` | `Down` | `Released`.
 - `/LiveView/ButtonStateChanged` — `{ panelId, keyId, buttonState }`, `buttonState` ∈ `Pressed` | `Released`.
-- `/LiveView/LeverKeyLedRingStateChanged` — high-frequency ring-colour updates (ignored by this module).
+- `/LiveView/LeverKeyLedRingStateChanged` — `{ panelId, keyId, upperColor: { red, green, blue }, ... }`, high-frequency ring-colour updates. Not used for key or mute monitoring, but _Flash Identify_ reads it as a clock: the panel's identify blink is broadcast on this topic, so the flash counts real blink edges on key 0 of the master panel rather than synthesizing its own timing.
 
 The panel only emits a notification on an **actual state change**, and it broadcasts to _all_ connected live-view clients (including the ones this module opens).
 

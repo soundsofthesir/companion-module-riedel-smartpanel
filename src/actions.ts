@@ -2,9 +2,23 @@ import { Regex, CompanionActionDefinitions } from '@companion-module/base'
 import type { RiedelRSP1232HLInstance } from './main.js'
 import { parseKeySpec } from './keys.js'
 import { PANEL_CHOICES } from './panels.js'
+import { interfaceChoices, EXTERNAL_PORT_CHOICES, DEFAULT_PORT_SPEED } from './interfaces.js'
+import {
+	POSITION_CHOICES,
+	RACE_CONTROL_POSITIONS,
+	RACE_CONTROL_SESSIONS,
+	SESSION_CHOICES,
+	SESSION_AUTO,
+	sessionLabel,
+} from './racecontrol.js'
 import { pressKeyMomentary, describeErrorCode, TRIGGER_ENCODER_MUTE } from './rrcs.js'
 
 export function getActions(instance: RiedelRSP1232HLInstance): CompanionActionDefinitions {
+	// Only offer interfaces this panel actually reported having, so a dropdown
+	// never lists a port the device will not answer for.
+	const configurable = instance.getConfigurableInterfaces()
+	const media = instance.getMediaInterfaces()
+	const firstConfigurable = configurable[0] ?? 'Media1'
 	return {
 		// Network Actions
 		setIpAddress: {
@@ -15,12 +29,8 @@ export function getActions(instance: RiedelRSP1232HLInstance): CompanionActionDe
 					type: 'dropdown',
 					label: 'Interface',
 					id: 'interface',
-					default: 'Media1',
-					choices: [
-						{ id: 'Config1', label: 'Config1' },
-						{ id: 'Media1', label: 'Media1' },
-						{ id: 'Media2', label: 'Media2' },
-					],
+					default: firstConfigurable,
+					choices: interfaceChoices(configurable),
 				},
 				{
 					type: 'checkbox',
@@ -32,7 +42,7 @@ export function getActions(instance: RiedelRSP1232HLInstance): CompanionActionDe
 					type: 'textinput',
 					label: 'IP Address',
 					id: 'ipAddress',
-					default: '10.46.70.52',
+					default: '192.168.0.100',
 					regex: Regex.IP,
 					useVariables: true,
 					isVisible: (options) => !options['dhcp'],
@@ -50,7 +60,7 @@ export function getActions(instance: RiedelRSP1232HLInstance): CompanionActionDe
 					type: 'textinput',
 					label: 'Gateway',
 					id: 'gateway',
-					default: '10.46.70.1',
+					default: '192.168.0.1',
 					regex: Regex.IP,
 					useVariables: true,
 					isVisible: (options) => !options['dhcp'],
@@ -83,12 +93,8 @@ export function getActions(instance: RiedelRSP1232HLInstance): CompanionActionDe
 					type: 'dropdown',
 					label: 'Interface',
 					id: 'interface',
-					default: 'Media1',
-					choices: [
-						{ id: 'Config1', label: 'Config1' },
-						{ id: 'Media1', label: 'Media1' },
-						{ id: 'Media2', label: 'Media2' },
-					],
+					default: firstConfigurable,
+					choices: interfaceChoices(configurable),
 				},
 			],
 			callback: async (action) => {
@@ -102,16 +108,246 @@ export function getActions(instance: RiedelRSP1232HLInstance): CompanionActionDe
 			description: 'Refresh network status for all interfaces',
 			options: [],
 			callback: async () => {
-				instance.fetchNetworkStatus('Media1')
-				instance.fetchNetworkStatus('Config1')
-				instance.fetchNetworkStatus('Media2')
-				instance.fetchNetworkStatus('Expansion1')
-				instance.fetchNetworkLinkStatus('Media1')
-				instance.fetchNetworkLinkStatus('Config1')
-				instance.fetchNetworkLinkStatus('Media2')
-				instance.fetchNetworkLinkStatus('Expansion1')
-				instance.fetchNetworkSettings()
-				instance.fetchMediaPortAssignment()
+				instance.fetchAllNetworkStatus()
+			},
+		},
+
+		setMediaPortAssignment: {
+			name: 'Set Media Port Assignment',
+			description: 'Map a media interface onto a physical ETH port (ETH1/ETH2 are RJ45, ETH3/ETH4 are SFP)',
+			options: [
+				{
+					type: 'dropdown',
+					label: 'Media Interface',
+					id: 'interface',
+					default: media[0] ?? 'Media1',
+					choices: interfaceChoices(media),
+				},
+				{
+					type: 'dropdown',
+					label: 'External Port',
+					id: 'externalPort',
+					default: 'ETH1',
+					choices: EXTERNAL_PORT_CHOICES,
+				},
+				{
+					type: 'textinput',
+					label: 'Speed',
+					id: 'speed',
+					default: DEFAULT_PORT_SPEED,
+					useVariables: true,
+				},
+			],
+			callback: async (action, context) => {
+				const interfaceId = action.options.interface as string
+				const externalPort = action.options.externalPort as string
+				const speed = await context.parseVariablesInString(action.options.speed as string)
+				instance.setMediaPortAssignment(interfaceId, externalPort, speed)
+			},
+		},
+
+		// Race Control Session Actions
+		resolveRaceControlPanel: {
+			name: 'Race Control: Resolve Session',
+			description:
+				'Find which session address is online for a race control position and publish it to ' +
+				'$(riedel-smartpanel:rc_panelN_ip). Use that variable as the Panel IP of any "(Custom IP)" ' +
+				'action to hit the live panel without stacking one action per session.',
+			options: [
+				{
+					type: 'dropdown',
+					label: 'Position',
+					id: 'position',
+					default: 1,
+					choices: POSITION_CHOICES,
+				},
+			],
+			callback: async (action) => {
+				const position = Number(action.options.position)
+				const resolved = await instance.resolveRaceControlPanel(position, SESSION_AUTO)
+				if (!resolved) {
+					instance.log('warn', `Race Control: no session online for position ${position}`)
+				}
+			},
+		},
+		resolveAllRaceControlPanels: {
+			name: 'Race Control: Resolve All Sessions',
+			description: 'Refresh the online session and IP for every race control position at once',
+			options: [],
+			callback: async () => {
+				await instance.resolveAllRaceControlPanels()
+			},
+		},
+		raceControlSetSession: {
+			name: 'Race Control: Set Session',
+			description:
+				'Move one race control position onto a session by rewriting its IP. Finds whichever session ' +
+				'the panel is currently on first, so it works no matter where it started. Only the address ' +
+				'changes - mask, gateway and prefix are left alone. The panel drops off the network briefly ' +
+				'and comes back on the new address.',
+			options: [
+				{
+					type: 'dropdown',
+					label: 'Position',
+					id: 'position',
+					default: 1,
+					choices: POSITION_CHOICES,
+				},
+				{
+					type: 'dropdown',
+					label: 'Move to session',
+					id: 'session',
+					default: 1,
+					choices: RACE_CONTROL_SESSIONS,
+				},
+				{
+					type: 'checkbox',
+					label: 'Confirm - this changes the panel IP address',
+					id: 'confirm',
+					default: false,
+				},
+				{
+					type: 'checkbox',
+					label: 'Reboot each moved panel once it returns',
+					id: 'rebootAfterMove',
+					default: false,
+				},
+				{
+					type: 'static-text',
+					id: 'rebootAfterMove-info',
+					label: '',
+					value:
+						'Firmware workaround: the always-on volume bars can disappear after an IP change and only ' +
+						'come back after a reboot. Only panels that actually moved are rebooted - a position already ' +
+						'on the requested session is left alone. Panels are all moved first, then all rebooted, so the ' +
+						'fleet goes down and returns in one window rather than a rolling outage.',
+					isVisible: (options) => options['rebootAfterMove'] === true,
+				},
+			],
+			callback: async (action) => {
+				if (!action.options.confirm) {
+					instance.log('warn', 'Race Control: Set Session not confirmed - tick the confirm checkbox to execute')
+					return
+				}
+				const position = Number(action.options.position)
+				const session = Number(action.options.session)
+				const result = await instance.setRaceControlSession(position, session)
+				if (result.moved && action.options.rebootAfterMove === true) {
+					await instance.rebootMovedPanels([{ position, ip: result.ip }])
+				}
+			},
+		},
+		raceControlSetSessionAll: {
+			name: 'Race Control: Set Session (All Positions)',
+			description:
+				'Move every race control position onto one session - the changeover between championships. ' +
+				'Each position is resolved and moved independently, so positions starting on different ' +
+				'sessions all end up on the requested one. Positions already there are left alone.',
+			options: [
+				{
+					type: 'dropdown',
+					label: 'Move all positions to session',
+					id: 'session',
+					default: 1,
+					choices: RACE_CONTROL_SESSIONS,
+				},
+				{
+					type: 'checkbox',
+					label: 'Confirm - this changes the IP address of up to 5 panels',
+					id: 'confirm',
+					default: false,
+				},
+				{
+					type: 'checkbox',
+					label: 'Reboot each moved panel once it returns',
+					id: 'rebootAfterMove',
+					default: false,
+				},
+				{
+					type: 'static-text',
+					id: 'rebootAfterMove-info',
+					label: '',
+					value:
+						'Firmware workaround: the always-on volume bars can disappear after an IP change and only ' +
+						'come back after a reboot. Only panels that actually moved are rebooted - a position already ' +
+						'on the requested session is left alone. Panels are all moved first, then all rebooted, so the ' +
+						'fleet goes down and returns in one window rather than a rolling outage.',
+					isVisible: (options) => options['rebootAfterMove'] === true,
+				},
+			],
+			callback: async (action) => {
+				if (!action.options.confirm) {
+					instance.log(
+						'warn',
+						'Race Control: Set Session (All Positions) not confirmed - tick the confirm checkbox to execute',
+					)
+					return
+				}
+				const session = Number(action.options.session)
+				// Sequential on purpose: five panels renumbering at once on the same
+				// /24 is a worse thing to debug than five that moved in order, and a
+				// changeover is not time-critical to the millisecond.
+				const moved: Array<{ position: number; ip: string }> = []
+				const alreadyThere: string[] = []
+				const failed: string[] = []
+				for (const position of RACE_CONTROL_POSITIONS) {
+					const result = await instance.setRaceControlSession(position.id, session)
+					if (!result.ok) failed.push(String(position.id))
+					else if (result.moved) moved.push({ position: position.id, ip: result.ip })
+					else alreadyThere.push(String(position.id))
+				}
+				instance.log(
+					failed.length ? 'warn' : 'info',
+					`Race Control: ${sessionLabel(session)} - moved ${moved.map((m) => m.position).join(',') || 'none'}` +
+						(alreadyThere.length ? `; already there ${alreadyThere.join(',')}` : '') +
+						(failed.length ? `; FAILED ${failed.join(',')}` : ''),
+				)
+				// Second pass, so the fleet reboots together rather than one seat at a time.
+				if (moved.length > 0 && action.options.rebootAfterMove === true) {
+					instance.log('info', `Race Control: waiting for ${moved.length} panel(s) to return, then rebooting`)
+					await instance.rebootMovedPanels(moved)
+				}
+			},
+		},
+		raceControlFlashIdentify: {
+			name: 'Race Control: Flash Identify',
+			description:
+				'Flash identify on a race control position, resolving the live session automatically. ' +
+				'Replaces stacking one Flash Identify per session address.',
+			options: [
+				{
+					type: 'dropdown',
+					label: 'Position',
+					id: 'position',
+					default: 1,
+					choices: POSITION_CHOICES,
+				},
+				{
+					type: 'dropdown',
+					label: 'Session',
+					id: 'session',
+					default: SESSION_AUTO,
+					choices: SESSION_CHOICES,
+				},
+				{
+					type: 'number',
+					label: 'Number of Flashes',
+					id: 'count',
+					default: 3,
+					min: 1,
+					max: 20,
+				},
+			],
+			callback: async (action) => {
+				const position = Number(action.options.position)
+				const session = Number(action.options.session)
+				const resolved = await instance.resolveRaceControlPanel(position, session)
+				if (!resolved) {
+					instance.log('warn', `Race Control: no session online for position ${position}`)
+					return
+				}
+				instance.log('info', `Race Control: flashing ${sessionLabel(resolved.session)} at ${resolved.ip}`)
+				await instance.flashIdentifyAtIp(resolved.ip, action.options.count as number)
 			},
 		},
 
@@ -192,16 +428,7 @@ export function getActions(instance: RiedelRSP1232HLInstance): CompanionActionDe
 				instance.fetchAlarmList()
 				instance.fetchPtpStatus()
 				instance.fetchPtpSettings()
-				instance.fetchNetworkStatus('Media1')
-				instance.fetchNetworkStatus('Config1')
-				instance.fetchNetworkStatus('Media2')
-				instance.fetchNetworkStatus('Expansion1')
-				instance.fetchNetworkLinkStatus('Media1')
-				instance.fetchNetworkLinkStatus('Config1')
-				instance.fetchNetworkLinkStatus('Media2')
-				instance.fetchNetworkLinkStatus('Expansion1')
-				instance.fetchNetworkSettings()
-				instance.fetchMediaPortAssignment()
+				instance.fetchAllNetworkStatus()
 				instance.fetchDeviceInfo()
 				instance.fetchDeviceSettings()
 				instance.fetchFirmwareVersion()
