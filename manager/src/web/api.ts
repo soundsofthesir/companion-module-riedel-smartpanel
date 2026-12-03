@@ -1,4 +1,4 @@
-import type { PanelConfig, PublicSettings, RaceControlScheme, Rule } from '../shared/types'
+import type { KeyRef, PanelConfig, PublicSettings, RaceControlScheme, Rule } from '../shared/types'
 
 export class ApiError extends Error {
 	constructor(
@@ -22,6 +22,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export type PanelInput = Omit<PanelConfig, 'id'>
 export type RuleInput = Omit<Rule, 'id'>
+export type KeyRules = Array<Omit<Rule, 'id' | 'panelId' | 'subPanel' | 'key'>>
 export type SettingsInput = Omit<PublicSettings, 'hasPassword' | 'raceControl'>
 
 /** The editable settings, without the password flag or the seat table (which has its own page). */
@@ -50,6 +51,8 @@ export const api = {
 	updateRule: (id: string, r: RuleInput) => request<Rule>('PUT', `/api/rules/${id}`, r),
 	deleteRule: (id: string) => request('DELETE', `/api/rules/${id}`),
 	runRule: (id: string) => request('POST', `/api/rules/${id}/run`),
+	pasteKey: (body: { source: KeyRef; rules: KeyRules; targets: KeyRef[]; move: boolean }) =>
+		request('POST', '/api/keys/paste', body),
 	saveSettings: (s: SettingsInput) => request<PublicSettings>('PUT', '/api/settings', s),
 	saveSeats: (scheme: RaceControlScheme) => request<RaceControlScheme>('PUT', '/api/seats', scheme),
 	setPassword: (password: string) => request('PUT', '/api/settings/password', { password }),

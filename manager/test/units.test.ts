@@ -132,3 +132,41 @@ describe('action clipboard', async () => {
 		expect(moveItem(['a', 'b', 'c', 'd'], 3, 0)).toEqual(['d', 'a', 'b', 'c'])
 	})
 })
+
+describe('key paste', async () => {
+	const { pasteKey } = await import('../src/server/key-paste.js')
+	const panel = (id: string) => ({ id, name: id, slug: id, target: { mode: 'ip', host: 'h' }, port: 443, enabled: true,
+		monitorKeys: true, readDisplays: true, watchedKeys: { '0': '1', '1': '' } })
+	const rule = (key: number, subPanel = 0, trigger = 'press') => ({
+		id: `r${subPanel}-${key}-${trigger}`, panelId: 'a', subPanel, key, trigger, enabled: true, name: '', condition: '',
+		actions: [{ id: 'x', type: 'key_toggle_mute', options: { panel: 'self', subPanel, keys: '$(event:key)' } }],
+	})
+	const data = () => ({ version: 1, custom: {}, settings: {}, panels: [panel('a'), panel('b')], rules: [rule(1), rule(2, 0, 'turn')] }) as never
+	const copied = (move: boolean, targets: Array<{ panelId: string; subPanel: number; key: number }>) => ({
+		source: { panelId: 'a', subPanel: 0, key: 1 },
+		rules: [{ trigger: 'press', enabled: true, name: 'n', condition: '', actions: rule(1).actions }],
+		targets, move,
+	}) as never
+
+	it('copies rules onto other keys, replacing theirs, and watches them', () => {
+		const out = pasteKey(data(), copied(false, [{ panelId: 'a', subPanel: 0, key: 2 }, { panelId: 'a', subPanel: 1, key: 3 }]))
+		const on = (sp: number, k: number) => out.rules.filter((r) => r.subPanel === sp && r.key === k)
+		expect(on(0, 1)).toHaveLength(1)
+		expect(on(0, 2).map((r) => r.trigger)).toEqual(['press'])
+		expect(on(1, 3)[0].actions[0].options.subPanel).toBe(1)
+		expect(out.panels[0].watchedKeys).toEqual({ '0': '1-2', '1': '3' })
+		expect(new Set(out.rules.map((r) => r.id)).size).toBe(out.rules.length)
+	})
+
+	it('moves a key to another panel and clears the source', () => {
+		const out = pasteKey(data(), copied(true, [{ panelId: 'b', subPanel: 0, key: 5 }]))
+		expect(out.rules.filter((r) => r.panelId === 'a' && r.key === 1)).toHaveLength(0)
+		expect(out.rules.filter((r) => r.panelId === 'b' && r.key === 5)).toHaveLength(1)
+		expect(out.panels[0].watchedKeys['0']).toBe('')
+		expect(out.panels[1].watchedKeys['0']).toBe('1,5')
+	})
+
+	it('refuses an unknown panel', () => {
+		expect(() => pasteKey(data(), copied(false, [{ panelId: 'z', subPanel: 0, key: 1 }]))).toThrow('No such panel')
+	})
+})

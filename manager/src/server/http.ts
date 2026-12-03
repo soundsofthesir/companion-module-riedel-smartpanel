@@ -11,7 +11,8 @@ import { errorText, type PanelManager } from './manager.js'
 import type { Logger } from './log.js'
 import type { Store } from './store.js'
 import type { VariableStore } from './variables.js'
-import { customInput, customName, panelInput, ruleInput, seatsInput, settingsInput } from './validation.js'
+import { customInput, customName, keyPasteInput, panelInput, ruleInput, seatsInput, settingsInput } from './validation.js'
+import { pasteKey } from './key-paste.js'
 import { duplicateIps } from '../shared/seats.js'
 
 const MAX_BODY = 256 * 1024
@@ -150,6 +151,21 @@ export function createHttpServer({ store, manager, vars, log, webRoot }: Deps): 
 			/^\/api\/rules\/([\w-]+)$/,
 			async (_req, [id]) => {
 				store.update((d) => ({ ...d, rules: d.rules.filter((r) => r.id !== id) }))
+				broadcastConfig()
+				return { ok: true }
+			},
+		],
+		[
+			'POST',
+			/^\/api\/keys\/paste$/,
+			async (req) => {
+				const paste = parse(keyPasteInput, await readJson(req))
+				try {
+					store.update((d) => pasteKey(d, paste))
+				} catch (err) {
+					throw new HttpError(400, errorText(err))
+				}
+				manager.syncPanels()
 				broadcastConfig()
 				return { ok: true }
 			},

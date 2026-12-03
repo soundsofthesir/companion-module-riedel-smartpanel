@@ -49,6 +49,19 @@ export const ruleInput = z.object({
 		.max(50),
 })
 
+const keyRef = z.object({
+	panelId: z.string().min(1),
+	subPanel: z.number().int().min(0).max(4),
+	key: z.number().int().min(1).max(32),
+})
+
+export const keyPasteInput = z.object({
+	source: keyRef,
+	rules: z.array(ruleInput.omit({ panelId: true, subPanel: true, key: true })).max(6),
+	targets: z.array(keyRef).min(1).max(160),
+	move: z.boolean(),
+})
+
 export const settingsInput = z.object({
 	companionUrl: z.string().trim().url(),
 	companionWatch: z.array(z.string().regex(/^[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+$/)).max(500),

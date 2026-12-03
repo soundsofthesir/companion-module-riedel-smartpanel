@@ -5,6 +5,7 @@ import { api, errorMessage } from '../api'
 import type { LiveState } from '../live'
 import { keyStateFrom, subPanelLabel, subPanelPrefix } from '../model'
 import { RuleEditor } from './RuleEditor'
+import { copyKey, useKeyClipboard } from '../clipboard'
 
 interface KeyDrawerProps {
 	live: LiveState
@@ -42,6 +43,35 @@ export function KeyDrawer({ live, panel, subPanel, keyNumber, onClose }: KeyDraw
 		s.button && { label: 'Button', value: s.button, tone: '' },
 	].filter(Boolean) as Array<{ label: string; value: string; tone: string }>
 
+	const here = { panelId: panel.id, subPanel, key: keyNumber }
+	const clipboard = useKeyClipboard()
+	const canPaste =
+		clipboard !== null &&
+		!(
+			clipboard.source.panelId === panel.id &&
+			clipboard.source.subPanel === subPanel &&
+			clipboard.source.key === keyNumber
+		)
+
+	const copy = (move: boolean): void =>
+		copyKey({
+			source: here,
+			label: `${panel.name} ${subPanel > 0 ? `${subPanelLabel(subPanel)} ` : ''}key ${keyNumber}`,
+			rules: rules.map(({ id: _id, panelId: _p, subPanel: _s, key: _k, ...rest }) => rest),
+			move,
+		})
+
+	const paste = async (): Promise<void> => {
+		if (!clipboard) return
+		setError('')
+		try {
+			await api.pasteKey({ source: clipboard.source, rules: clipboard.rules, targets: [here], move: clipboard.move })
+			if (clipboard.move) copyKey(null)
+		} catch (err) {
+			setError(errorMessage(err))
+		}
+	}
+
 	const unused = TRIGGERS.filter((t) => !rules.some((r) => r.trigger === t.id))
 
 	return (
@@ -51,12 +81,42 @@ export function KeyDrawer({ live, panel, subPanel, keyNumber, onClose }: KeyDraw
 					Key {keyNumber}
 					{subPanel > 0 && <span className="dim"> · {subPanelLabel(subPanel)}</span>}
 				</h3>
-				<button className="ghost icon" aria-label="Close" onClick={onClose}>
-					<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
-						<path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.6" />
-					</svg>
-				</button>
+				<div className="drawer-tools">
+					<button className="ghost icon" aria-label="Copy key" title="Copy key" onClick={() => copy(false)}>
+						<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden>
+							<rect x="5" y="5" width="8" height="8" rx="1.5" stroke="currentColor" strokeWidth="1.4" fill="none" />
+							<path d="M3 10.5V4a1 1 0 011-1h6.5" stroke="currentColor" strokeWidth="1.4" fill="none" />
+						</svg>
+					</button>
+					<button
+						className={`ghost icon ${clipboard?.move && !canPaste ? 'on' : ''}`}
+						aria-label="Cut key"
+						title="Cut key"
+						onClick={() => copy(true)}
+					>
+						<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden>
+							<circle cx="4.5" cy="11.5" r="2" stroke="currentColor" strokeWidth="1.4" fill="none" />
+							<circle cx="11.5" cy="11.5" r="2" stroke="currentColor" strokeWidth="1.4" fill="none" />
+							<path d="M6 10L12 2M10 10L4 2" stroke="currentColor" strokeWidth="1.4" />
+						</svg>
+					</button>
+					<button className="ghost icon" aria-label="Close" onClick={onClose}>
+						<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
+							<path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.6" />
+						</svg>
+					</button>
+				</div>
 			</header>
+
+			{canPaste && (
+				<button
+					className="small paste-key"
+					onClick={paste}
+					title={rules.length > 0 ? 'Replaces the rules on this key' : undefined}
+				>
+					{clipboard.move ? 'Move' : 'Paste'} {clipboard.label} here
+				</button>
+			)}
 
 			<label className="switch-row">
 				<input type="checkbox" checked={watched} onChange={(e) => setWatched(e.target.checked)} />

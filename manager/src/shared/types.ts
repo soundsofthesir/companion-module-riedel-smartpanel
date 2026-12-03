@@ -81,6 +81,13 @@ export interface Rule {
 	actions: ActionStep[]
 }
 
+/** One key: panel, attached panel (0 is the master) and key number. */
+export interface KeyRef {
+	panelId: string
+	subPanel: number
+	key: number
+}
+
 export interface Label {
 	id: number
 	label: string

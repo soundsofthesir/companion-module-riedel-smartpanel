@@ -777,6 +777,16 @@ label.inline,
 .action-tools {
 	display: flex;
 }
+.drawer-tools {
+	display: flex;
+	align-items: center;
+}
+.drawer-tools .on {
+	color: var(--select);
+}
+.paste-key {
+	align-self: flex-start;
+}
 .step.handle {
 	cursor: grab;
 	user-select: none;
