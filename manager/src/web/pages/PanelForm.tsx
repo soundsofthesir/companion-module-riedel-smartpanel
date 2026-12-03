@@ -4,6 +4,7 @@ import { api, errorMessage, type PanelInput } from '../api'
 import type { LiveState } from '../live'
 import { slugFrom } from '../model'
 import { Dialog, Field } from '../components/Dialog'
+import { useAutosave } from '../autosave'
 
 interface PanelFormProps {
 	live: LiveState
@@ -24,7 +25,11 @@ export const NEW_PANEL: PanelInput = {
 }
 
 export function PanelForm({ live, panel, onClose, onSaved }: PanelFormProps) {
-	const [form, setForm] = useState<PanelInput>(() => (panel ? { ...panel } : NEW_PANEL))
+	const [form, setForm] = useState<PanelInput>(() => {
+		if (!panel) return NEW_PANEL
+		const { id: _id, ...input } = panel
+		return input
+	})
 	const [slugTouched, setSlugTouched] = useState(Boolean(panel))
 	const [error, setError] = useState('')
 	const [confirmDelete, setConfirmDelete] = useState(false)
@@ -33,11 +38,19 @@ export function PanelForm({ live, panel, onClose, onSaved }: PanelFormProps) {
 
 	const set = <K extends keyof PanelInput>(k: K, v: PanelInput[K]): void => setForm((f) => ({ ...f, [k]: v }))
 
-	const save = async (): Promise<void> => {
+	// An existing panel saves as it is edited; a new one is created by Add.
+	// Compare with the live copy: the one the dialog opened with is stale after the first save.
+	const current = (panel && live.panels.find((p) => p.id === panel.id)) ?? panel
+	const { id: _id, ...savedInput } = current ?? { id: '', ...NEW_PANEL }
+	const autosave = useAutosave(form, savedInput, (input: PanelInput) => api.updatePanel(panel!.id, input), {
+		enabled: Boolean(panel && form.name),
+		delayMs: 800,
+	})
+
+	const add = async (): Promise<void> => {
 		setError('')
 		try {
-			const saved = panel ? await api.updatePanel(panel.id, form) : await api.createPanel(form)
-			onSaved(saved)
+			onSaved(await api.createPanel(form))
 			onClose()
 		} catch (err) {
 			setError(errorMessage(err))
@@ -71,12 +84,20 @@ export function PanelForm({ live, panel, onClose, onSaved }: PanelFormProps) {
 							</button>
 						))}
 					<span className="spacer" />
-					<button className="ghost" onClick={onClose}>
-						Cancel
-					</button>
-					<button className="primary" onClick={save} disabled={!form.name}>
-						Save
-					</button>
+					{panel ? (
+						<button className="primary" onClick={onClose}>
+							Done
+						</button>
+					) : (
+						<>
+							<button className="ghost" onClick={onClose}>
+								Cancel
+							</button>
+							<button className="primary" onClick={add} disabled={!form.name}>
+								Add
+							</button>
+						</>
+					)}
 				</>
 			}
 		>
@@ -196,7 +217,7 @@ export function PanelForm({ live, panel, onClose, onSaved }: PanelFormProps) {
 					Mute and volume
 				</label>
 			</div>
-			{error && <p className="field-error">{error}</p>}
+			{(error || autosave.error) && <p className="field-error">{error || autosave.error}</p>}
 		</Dialog>
 	)
 }

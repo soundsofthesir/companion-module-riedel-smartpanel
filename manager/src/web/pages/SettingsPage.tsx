@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, errorMessage, settingsInput, type SettingsInput } from '../api'
 import type { LiveState } from '../live'
 import { Field } from '../components/Dialog'
+import { useAutosave } from '../autosave'
 
 
 export function SettingsPage({ live }: { live: LiveState }) {
@@ -11,20 +12,12 @@ export function SettingsPage({ live }: { live: LiveState }) {
 	const [message, setMessage] = useState('')
 	const [error, setError] = useState('')
 
-	useEffect(() => {
-		setForm(settingsInput(current))
-	}, [current])
+	const saved = settingsInput(current)
+	const autosave = useAutosave(form, saved, api.saveSettings, { delayMs: 800 })
 
-	const save = async (): Promise<void> => {
-		setError('')
-		setMessage('')
-		try {
-			await api.saveSettings(form)
-			setMessage('Saved')
-		} catch (err) {
-			setError(errorMessage(err))
-		}
-	}
+	useEffect(() => {
+		if (!autosave.pending) setForm(saved)
+	}, [JSON.stringify(saved)])
 
 	const savePassword = async (value: string): Promise<void> => {
 		setError('')
@@ -44,14 +37,8 @@ export function SettingsPage({ live }: { live: LiveState }) {
 		<main className="page settings-page">
 			<header className="page-head">
 				<h1>Settings</h1>
-				<div className="row">
-					{message && <span className="ok-text">{message}</span>}
-					<button className="primary" onClick={save}>
-						Save
-					</button>
-				</div>
 			</header>
-			{error && <p className="field-error">{error}</p>}
+			{(error || autosave.error) && <p className="field-error">{error || autosave.error}</p>}
 
 			<section className="settings-section">
 				<h2>Companion</h2>
@@ -109,6 +96,7 @@ export function SettingsPage({ live }: { live: LiveState }) {
 							Remove
 						</button>
 					)}
+					{message && <span className="ok-text">{message}</span>}
 				</div>
 			</section>
 		</main>

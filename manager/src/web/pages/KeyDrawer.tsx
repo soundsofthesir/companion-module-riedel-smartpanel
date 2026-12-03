@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { TRIGGERS, type PanelConfig, type Rule, type Trigger } from '../../shared/types'
+import { TRIGGERS, type PanelConfig, type Trigger } from '../../shared/types'
+import { defaultOptions } from '../../shared/actions'
 import { formatKeySpec, parseKeySpec } from '../../shared/keys'
 import { api, errorMessage } from '../api'
 import type { LiveState } from '../live'
-import { keyStateFrom, subPanelLabel, subPanelPrefix } from '../model'
+import { keyStateFrom, newId, subPanelLabel, subPanelPrefix } from '../model'
 import { RuleEditor } from './RuleEditor'
 import { copyKey, useKeyClipboard } from '../clipboard'
 
@@ -17,7 +18,7 @@ interface KeyDrawerProps {
 
 /** Everything about one key: whether it is watched, its live state and the rules it fires. */
 export function KeyDrawer({ live, panel, subPanel, keyNumber, onClose }: KeyDrawerProps) {
-	const [adding, setAdding] = useState<Trigger | null>(null)
+	const [added, setAdded] = useState<string | null>(null)
 	const [error, setError] = useState('')
 	const rules = live.rules.filter((r) => r.panelId === panel.id && r.subPanel === subPanel && r.key === keyNumber)
 	const spec = panel.watchedKeys[String(subPanel)] ?? ''
@@ -67,6 +68,25 @@ export function KeyDrawer({ live, panel, subPanel, keyNumber, onClose }: KeyDraw
 		try {
 			await api.pasteKey({ source: clipboard.source, rules: clipboard.rules, targets: [here], move: clipboard.move })
 			if (clipboard.move) copyKey(null)
+		} catch (err) {
+			setError(errorMessage(err))
+		}
+	}
+
+	const addRule = async (trigger: Trigger): Promise<void> => {
+		setError('')
+		try {
+			const rule = await api.createRule({
+				panelId: panel.id,
+				subPanel,
+				key: keyNumber,
+				trigger,
+				enabled: true,
+				name: '',
+				condition: '',
+				actions: [{ id: newId(), type: 'key_toggle_mute', options: { ...defaultOptions('key_toggle_mute'), subPanel } }],
+			})
+			setAdded(rule.id)
 		} catch (err) {
 			setError(errorMessage(err))
 		}
@@ -136,24 +156,16 @@ export function KeyDrawer({ live, panel, subPanel, keyNumber, onClose }: KeyDraw
 
 			<div className="rules">
 				{rules.map((rule) => (
-					<RuleEditor key={rule.id} live={live} panel={panel} rule={rule} />
+					<RuleEditor key={rule.id} live={live} panel={panel} rule={rule} defaultOpen={rule.id === added} />
 				))}
-				{adding && (
-					<RuleEditor
-						live={live}
-						panel={panel}
-						draft={{ subPanel, key: keyNumber, trigger: adding }}
-						onDone={() => setAdding(null)}
-					/>
-				)}
 			</div>
 
-			{!adding && unused.length > 0 && watched && (
+			{unused.length > 0 && watched && (
 				<div className="add-rule">
 					<select
 						aria-label="Add rule for"
 						value=""
-						onChange={(e) => e.target.value && setAdding(e.target.value as Trigger)}
+						onChange={(e) => e.target.value && addRule(e.target.value as Trigger)}
 					>
 						<option value="">Add rule</option>
 						{unused.map((t) => (
@@ -169,4 +181,3 @@ export function KeyDrawer({ live, panel, subPanel, keyNumber, onClose }: KeyDraw
 	)
 }
 
-export type RuleDraft = Pick<Rule, 'subPanel' | 'key' | 'trigger'>

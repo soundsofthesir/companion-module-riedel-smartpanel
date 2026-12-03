@@ -84,4 +84,5 @@ The service only survives logout and reboot with linger on (`sudo loginctl enabl
 - Separate service rather than more Companion module code: Companion's one-connection-per-panel model is what made the setup messy.
 - It runs alongside Companion. A panel driven by both will fire actions twice, so move a panel's key actions here and turn off key events on its Companion connection.
 - No database: the config is small and one JSON file is easy to back up and read.
+- No Save buttons. Rules, seats, settings and panel edits save 0.6 to 0.8 s after the last change (`src/web/autosave.ts`), and anything still waiting is sent when the editor closes. A new rule is created as soon as its trigger is picked; a new panel still needs Add.
 - Login is optional (Settings). With a password set, every API call and the live socket need the session cookie, and writes from other origins are refused.

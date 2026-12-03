@@ -1,47 +1,45 @@
-import { useId, useMemo, useState, type DragEvent } from 'react'
+import { useEffect, useId, useMemo, useState, type DragEvent } from 'react'
 import { ACTIONS, SELF_PANEL, actionDef, defaultOptions, type OptionDef } from '../../shared/actions'
 import { TRIGGERS, type ActionStep, type ActionType, type OptionValue, type PanelConfig, type Rule } from '../../shared/types'
-import { api, errorMessage, type RuleInput } from '../api'
+import { api, errorMessage } from '../api'
 import type { LiveState } from '../live'
 import { keyCount, newId, subPanelLabel } from '../model'
 import { VarInput } from '../components/VarInput'
 import { KeyPicker } from '../components/KeyPicker'
 import { copyActions, moveItem, pasteable, useActionClipboard } from '../clipboard'
-import type { RuleDraft } from './KeyDrawer'
+import { useAutosave } from '../autosave'
 
 interface RuleEditorProps {
 	live: LiveState
 	panel: PanelConfig
-	/** An existing rule, or a draft for a new one. */
-	rule?: Rule
-	draft?: RuleDraft
-	onDone?: () => void
+	rule: Rule
+	/** Open for editing straight away, e.g. a rule that was just added. */
+	defaultOpen?: boolean
 }
 
 const triggerLabel = (id: string): string => TRIGGERS.find((t) => t.id === id)?.label ?? id
 
-export function RuleEditor({ live, panel, rule, draft, onDone }: RuleEditorProps) {
-	const initial: RuleInput = rule ?? {
-		panelId: panel.id,
-		subPanel: draft!.subPanel,
-		key: draft!.key,
-		trigger: draft!.trigger,
-		enabled: true,
-		name: '',
-		condition: '',
-		actions: [{ id: newId(), type: 'key_toggle_mute', options: { ...defaultOptions('key_toggle_mute'), subPanel: draft!.subPanel } }],
-	}
-	const [form, setForm] = useState<RuleInput>(initial)
+export function RuleEditor({ live, panel, rule, defaultOpen = false }: RuleEditorProps) {
+	const [form, setForm] = useState<Rule>(rule)
 	/** Defaults for a new action, aimed at the attached panel the rule's key is on. */
 	const optionsFor = (type: ActionType): Record<string, OptionValue> => {
 		const options = defaultOptions(type)
 		return 'subPanel' in options ? { ...options, subPanel: form.subPanel } : options
 	}
-	const [open, setOpen] = useState(!rule)
+	const [open, setOpen] = useState(defaultOpen)
+	// The new rule can arrive over the live socket before the create call returns.
+	useEffect(() => {
+		if (defaultOpen) setOpen(true)
+	}, [defaultOpen])
 	const [error, setError] = useState('')
 	const [busy, setBusy] = useState(false)
 	const variables = useMemo(() => Object.keys(live.variables).sort(), [live.variables])
-	const dirty = JSON.stringify(form) !== JSON.stringify(initial)
+	const autosave = useAutosave(form, rule, ({ id, ...input }: Rule) => api.updateRule(id, input))
+
+	// Take changes made elsewhere (another browser, a key paste) unless edits here are waiting.
+	useEffect(() => {
+		if (!autosave.pending) setForm(rule)
+	}, [JSON.stringify(rule)])
 
 	const setAction = (id: string, next: ActionStep): void =>
 		setForm((f) => ({ ...f, actions: f.actions.map((a) => (a.id === id ? next : a)) }))
@@ -77,16 +75,6 @@ export function RuleEditor({ live, panel, rule, draft, onDone }: RuleEditorProps
 		}
 	}
 
-	const save = (): Promise<void> =>
-		run(async () => {
-			if (rule) await api.updateRule(rule.id, form)
-			else {
-				await api.createRule(form)
-				onDone?.()
-			}
-			setOpen(false)
-		})
-
 	const summary = form.actions.map((a) => actionDef(a.type).label).join(', ') || 'No actions'
 
 	return (
@@ -101,18 +89,18 @@ export function RuleEditor({ live, panel, rule, draft, onDone }: RuleEditorProps
 				<div className="rule-body">
 					<div className="rule-fields">
 						<div className="field">
-							<label htmlFor={`rn-${rule?.id ?? 'new'}`}>Name</label>
+							<label htmlFor={`rn-${rule.id}`}>Name</label>
 							<input
-								id={`rn-${rule?.id ?? 'new'}`}
+								id={`rn-${rule.id}`}
 								value={form.name}
 								placeholder={summary}
 								onChange={(e) => setForm({ ...form, name: e.target.value })}
 							/>
 						</div>
 						<div className="field">
-							<label htmlFor={`rc-${rule?.id ?? 'new'}`}>Only if</label>
+							<label htmlFor={`rc-${rule.id}`}>Only if</label>
 							<VarInput
-								id={`rc-${rule?.id ?? 'new'}`}
+								id={`rc-${rule.id}`}
 								value={form.condition}
 								variables={variables}
 								placeholder="$(ns:name) == true"
@@ -249,7 +237,7 @@ export function RuleEditor({ live, panel, rule, draft, onDone }: RuleEditorProps
 						)}
 					</div>
 
-					{error && <p className="field-error">{error}</p>}
+					{(error || autosave.error) && <p className="field-error">{error || autosave.error}</p>}
 					<footer className="rule-foot">
 						<label className="inline">
 							<input
@@ -259,29 +247,17 @@ export function RuleEditor({ live, panel, rule, draft, onDone }: RuleEditorProps
 							/>
 							On
 						</label>
-						{rule && (
-							<button className="ghost danger-text small" disabled={busy} onClick={() => run(() => api.deleteRule(rule.id))}>
-								Delete
-							</button>
-						)}
-						<span className="spacer" />
-						{rule && !dirty && (
-							<button className="small" disabled={busy} onClick={() => run(() => api.runRule(rule.id))} title="Run these actions now">
-								Test
-							</button>
-						)}
-						<button
-							className="ghost small"
-							onClick={() => {
-								setForm(initial)
-								if (rule) setOpen(false)
-								else onDone?.()
-							}}
-						>
-							Cancel
+						<button className="ghost danger-text small" disabled={busy} onClick={() => run(() => api.deleteRule(rule.id))}>
+							Delete
 						</button>
-						<button className="primary small" disabled={busy || (!!rule && !dirty)} onClick={save}>
-							Save
+						<span className="spacer" />
+						<button
+							className="small"
+							disabled={busy || autosave.pending}
+							onClick={() => run(() => api.runRule(rule.id))}
+							title="Run these actions now"
+						>
+							Test
 						</button>
 					</footer>
 				</div>

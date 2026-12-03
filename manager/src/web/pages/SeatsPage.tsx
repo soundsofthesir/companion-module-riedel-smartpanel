@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { RaceControlScheme, Seat } from '../../shared/types'
 import { duplicateIps, fillFromPattern } from '../../shared/seats'
-import { api, errorMessage } from '../api'
+import { api } from '../api'
+import { useAutosave } from '../autosave'
 import type { LiveState } from '../live'
 
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/
@@ -18,13 +19,12 @@ const RemoveIcon = () => (
 export function SeatsPage({ live }: { live: LiveState }) {
 	const saved = live.settings!.raceControl
 	const [form, setForm] = useState<RaceControlScheme>(saved)
-	const [error, setError] = useState('')
-	const [message, setMessage] = useState('')
-	const dirty = JSON.stringify(form) !== JSON.stringify(saved)
+	const invalid = form.seats.some((seat) => Object.values(seat.ips).some((ip) => !validIp(ip)))
+	const autosave = useAutosave(form, saved, api.saveSeats, { enabled: !invalid, delayMs: 800 })
 
 	// Take server updates unless there are unsaved edits here.
 	useEffect(() => {
-		if (!dirty) setForm(saved)
+		if (!autosave.pending) setForm(saved)
 	}, [saved])
 
 	const duplicates = useMemo(() => new Set(duplicateIps(form).map((d) => d.ip)), [form])
@@ -70,36 +70,12 @@ export function SeatsPage({ live }: { live: LiveState }) {
 			return { ...f, seats: [...f.seats, { id, label: `Seat ${id}`, ips: {} }] }
 		})
 
-	const save = async (): Promise<void> => {
-		setError('')
-		setMessage('')
-		try {
-			await api.saveSeats(form)
-			setMessage('Saved')
-		} catch (err) {
-			setError(errorMessage(err))
-		}
-	}
-
-	const invalid = form.seats.some((seat) => Object.values(seat.ips).some((ip) => !validIp(ip)))
-
 	return (
 		<main className="page seats-page">
 			<header className="page-head">
 				<h1>Seats</h1>
-				<div className="row">
-					{message && !dirty && <span className="ok-text">{message}</span>}
-					{dirty && (
-						<button className="ghost" onClick={() => setForm(saved)}>
-							Discard
-						</button>
-					)}
-					<button className="primary" disabled={!dirty || invalid} onClick={save}>
-						Save
-					</button>
-				</div>
 			</header>
-			{error && <p className="field-error">{error}</p>}
+			{autosave.error && <p className="field-error">{autosave.error}</p>}
 
 			<div className="seat-table-wrap">
 				<table className="seat-table">
