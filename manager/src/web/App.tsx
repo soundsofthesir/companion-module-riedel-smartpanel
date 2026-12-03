@@ -7,11 +7,13 @@ import { PanelsPage } from './pages/PanelsPage'
 import { VariablesPage } from './pages/VariablesPage'
 import { LogPage } from './pages/LogPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { SeatsPage } from './pages/SeatsPage'
 
 type Auth = 'checking' | 'login' | 'in'
 
 const NAV = [
 	{ id: 'panels', label: 'Panels' },
+	{ id: 'seats', label: 'Seats' },
 	{ id: 'variables', label: 'Variables' },
 	{ id: 'log', label: 'Log' },
 	{ id: 'settings', label: 'Settings' },
@@ -73,6 +75,8 @@ export function App() {
 			</header>
 			{!live.ready ? (
 				<main className="loading">Connecting</main>
+			) : route.page === 'seats' ? (
+				<SeatsPage live={live} />
 			) : route.page === 'variables' ? (
 				<VariablesPage live={live} />
 			) : route.page === 'log' ? (

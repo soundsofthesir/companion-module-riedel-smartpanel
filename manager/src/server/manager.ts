@@ -76,6 +76,15 @@ export class PanelManager extends EventEmitter {
 		}
 	}
 
+	/** Reconnect race control panels on these seats, so they find their panel at the new addresses. */
+	restartSeats(seatIds: number[]): void {
+		for (const panel of this.store.get().panels) {
+			if (panel.target.mode === 'raceControl' && seatIds.includes(panel.target.seat)) {
+				this.connections.get(panel.id)?.restart()
+			}
+		}
+	}
+
 	setCustom(name: string, value: string): void {
 		this.store.update((d) => ({ ...d, custom: { ...d.custom, [name]: value } }))
 		this.vars.set('custom', { [name]: value })

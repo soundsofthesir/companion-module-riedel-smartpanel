@@ -41,7 +41,7 @@ export function linkTone(status: PanelStatus | undefined): 'ok' | 'warn' | 'bad'
 }
 
 export function panelAddress(panel: PanelConfig, seatLabel: (id: number) => string): string {
-	return panel.target.mode === 'ip' ? panel.target.host : seatLabel(panel.target.position)
+	return panel.target.mode === 'ip' ? panel.target.host : seatLabel(panel.target.seat)
 }
 
 export function newId(): string {

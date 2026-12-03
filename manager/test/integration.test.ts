@@ -204,3 +204,40 @@ describe('web API', () => {
 		expect(snap.type === 'snapshot' && snap.rules).toEqual([])
 	})
 })
+
+describe('seats', () => {
+	const seatPanel = (seat: number): Omit<PanelConfig, 'id'> => ({ ...panelBody(), target: { mode: 'raceControl', seat } })
+	const scheme = (ip: string) => ({
+		sessions: [{ id: 1, label: 'F1' }, { id: 2, label: 'F2' }],
+		seats: [{ id: 1, label: 'Race Director', ips: { '1': '127.0.0.9', '2': ip } }],
+		pattern: { subnet: '127.0.0', base: 0, stride: 10 },
+	})
+
+	it('finds a seat panel at whichever address answers and reports the session', async () => {
+		await api('PUT', '/api/seats', scheme('127.0.0.1'))
+		await api('POST', '/api/panels', seatPanel(1))
+		await waitFor(() => vars.get('desk1', 'link') === 'connected', 6000)
+		expect(vars.get('desk1', 'host')).toBe('127.0.0.1')
+		expect(vars.get('desk1', 'session')).toBe('F2')
+		expect(vars.get('desk1', 'seat')).toBe('Race Director')
+	})
+
+	it('reconnects a seat panel when its addresses change', async () => {
+		await api('PUT', '/api/seats', scheme('127.0.0.8'))
+		await api('POST', '/api/panels', seatPanel(1))
+		await waitFor(() => vars.get('desk1', 'link') === 'no_address', 6000)
+		await api('PUT', '/api/seats', scheme('127.0.0.1'))
+		await waitFor(() => vars.get('desk1', 'link') === 'connected', 6000)
+	})
+
+	it('refuses duplicate addresses, bad addresses and removing a seat in use', async () => {
+		const dup = await api<{ error: string }>('PUT', '/api/seats', scheme('127.0.0.9'))
+		expect(dup.status).toBe(400)
+		expect(dup.data.error).toContain('Race Director / F1 and Race Director / F2')
+		expect((await api('PUT', '/api/seats', scheme('10.0.0.300'))).status).toBe(400)
+		await api('PUT', '/api/seats', scheme('127.0.0.1'))
+		await api('POST', '/api/panels', seatPanel(1))
+		const removed = await api<{ error: string }>('PUT', '/api/seats', { ...scheme('127.0.0.1'), seats: [] })
+		expect(removed.status).toBe(409)
+	})
+})

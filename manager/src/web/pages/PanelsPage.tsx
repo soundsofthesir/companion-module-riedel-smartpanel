@@ -24,7 +24,7 @@ export function PanelsPage({ live, selectedId, onSelect }: PanelsPageProps) {
 	const panel = live.panels.find((p) => p.id === selectedId) ?? live.panels[0]
 	const status = panel ? live.status[panel.id] : undefined
 	const seatLabel = (id: number): string =>
-		live.settings?.raceControl.positions.find((p) => p.id === id)?.label ?? `Seat ${id}`
+		live.settings?.raceControl.seats.find((p) => p.id === id)?.label ?? `Seat ${id}`
 
 	useEffect(() => {
 		setSubPanel(0)
@@ -52,7 +52,9 @@ export function PanelsPage({ live, selectedId, onSelect }: PanelsPageProps) {
 								<button className={p.id === panel?.id ? 'selected' : ''} onClick={() => onSelect(p.id)}>
 									<span className={`dot ${linkTone(s)}`} />
 									<span className="panel-name">{p.name}</span>
-									<span className="panel-host mono">{s?.host || panelAddress(p, seatLabel)}</span>
+									<span className="panel-host mono">
+										{p.target.mode === 'raceControl' ? panelAddress(p, seatLabel) : s?.host || panelAddress(p, seatLabel)}
+									</span>
 								</button>
 							</li>
 						)
@@ -69,9 +71,14 @@ export function PanelsPage({ live, selectedId, onSelect }: PanelsPageProps) {
 						<div>
 							<h2 id="panel-title">{panel.name}</h2>
 							<p className="mono dim">
-								{status?.host || panelAddress(panel, seatLabel)}
-								{panel.target.mode === 'raceControl' && v('session') && ` · ${v('session')}`}
-								{v('device_name') && ` · ${v('device_name')}`}
+								{[
+									panel.target.mode === 'raceControl' && panelAddress(panel, seatLabel),
+									panel.target.mode === 'raceControl' && v('session'),
+									status?.host || (panel.target.mode === 'ip' && panelAddress(panel, seatLabel)),
+									v('device_name'),
+								]
+									.filter(Boolean)
+									.join(' · ')}
 							</p>
 						</div>
 						<div className="chips">

@@ -1,46 +1,25 @@
 import { useEffect, useState } from 'react'
-import { api, errorMessage, type SettingsInput } from '../api'
+import { api, errorMessage, settingsInput, type SettingsInput } from '../api'
 import type { LiveState } from '../live'
 import { Field } from '../components/Dialog'
 
-type Labels = Array<{ id: number; label: string }>
-
-/** "1 = Name" per line, so a list of sessions or seats is edited as plain text. */
-const toLines = (labels: Labels): string => labels.map((l) => `${l.id} = ${l.label}`).join('\n')
-const fromLines = (text: string): Labels =>
-	text
-		.split('\n')
-		.map((line) => /^\s*(\d+)\s*=\s*(.+?)\s*$/.exec(line))
-		.filter((m): m is RegExpExecArray => m !== null)
-		.map((m) => ({ id: Number(m[1]), label: m[2] }))
 
 export function SettingsPage({ live }: { live: LiveState }) {
 	const current = live.settings!
-	const [form, setForm] = useState<SettingsInput>(() => strip(current))
-	const [sessions, setSessions] = useState(toLines(current.raceControl.sessions))
-	const [positions, setPositions] = useState(toLines(current.raceControl.positions))
+	const [form, setForm] = useState<SettingsInput>(() => settingsInput(current))
 	const [password, setPassword] = useState('')
 	const [message, setMessage] = useState('')
 	const [error, setError] = useState('')
 
 	useEffect(() => {
-		setForm(strip(current))
-		setSessions(toLines(current.raceControl.sessions))
-		setPositions(toLines(current.raceControl.positions))
+		setForm(settingsInput(current))
 	}, [current])
-
-	const rc = form.raceControl
-	const setRc = (patch: Partial<SettingsInput['raceControl']>): void =>
-		setForm((f) => ({ ...f, raceControl: { ...f.raceControl, ...patch } }))
 
 	const save = async (): Promise<void> => {
 		setError('')
 		setMessage('')
 		try {
-			await api.saveSettings({
-				...form,
-				raceControl: { ...form.raceControl, sessions: fromLines(sessions), positions: fromLines(positions) },
-			})
+			await api.saveSettings(form)
 			setMessage('Saved')
 		} catch (err) {
 			setError(errorMessage(err))
@@ -111,40 +90,6 @@ export function SettingsPage({ live }: { live: LiveState }) {
 				</div>
 			</section>
 
-			<section className="settings-section">
-				<h2>Race control</h2>
-				<div className="form-grid three">
-					<Field label="Subnet" htmlFor="s-sub">
-						<input id="s-sub" className="mono" value={rc.subnet} onChange={(e) => setRc({ subnet: e.target.value })} />
-					</Field>
-					<Field label="Base" htmlFor="s-base">
-						<input
-							id="s-base"
-							className="mono"
-							type="number"
-							value={rc.base}
-							onChange={(e) => setRc({ base: Number(e.target.value) })}
-						/>
-					</Field>
-					<Field label="Addresses per seat" htmlFor="s-stride">
-						<input
-							id="s-stride"
-							className="mono"
-							type="number"
-							value={rc.stride}
-							onChange={(e) => setRc({ stride: Number(e.target.value) })}
-						/>
-					</Field>
-				</div>
-				<div className="form-grid">
-					<Field label="Sessions" htmlFor="s-sessions">
-						<textarea id="s-sessions" className="mono" rows={6} value={sessions} onChange={(e) => setSessions(e.target.value)} />
-					</Field>
-					<Field label="Seats" htmlFor="s-seats">
-						<textarea id="s-seats" className="mono" rows={6} value={positions} onChange={(e) => setPositions(e.target.value)} />
-					</Field>
-				</div>
-			</section>
 
 			<section className="settings-section">
 				<h2>Password</h2>
@@ -168,9 +113,4 @@ export function SettingsPage({ live }: { live: LiveState }) {
 			</section>
 		</main>
 	)
-}
-
-function strip(s: NonNullable<LiveState['settings']>): SettingsInput {
-	const { hasPassword: _unused, ...rest } = s
-	return rest
 }

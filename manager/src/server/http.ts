@@ -11,7 +11,8 @@ import { errorText, type PanelManager } from './manager.js'
 import type { Logger } from './log.js'
 import type { Store } from './store.js'
 import type { VariableStore } from './variables.js'
-import { customInput, customName, panelInput, ruleInput, settingsInput } from './validation.js'
+import { customInput, customName, panelInput, ruleInput, seatsInput, settingsInput } from './validation.js'
+import { duplicateIps } from '../shared/seats.js'
 
 const MAX_BODY = 256 * 1024
 const MIME: Record<string, string> = {
@@ -172,6 +173,33 @@ export function createHttpServer({ store, manager, vars, log, webRoot }: Deps): 
 				store.update((d) => ({ ...d, settings: { ...d.settings, ...input } }))
 				broadcastConfig()
 				return publicSettings()
+			},
+		],
+		[
+			'PUT',
+			/^\/api\/seats$/,
+			async (req) => {
+				const input = parse(seatsInput, await readJson(req))
+				const clash = duplicateIps(input)[0]
+				if (clash) throw new HttpError(400, `${clash.ip} is used by ${clash.where.join(' and ')}`)
+				const { panels, settings } = store.get()
+				const inUse = panels.find(
+					(p) => p.target.mode === 'raceControl' && !input.seats.some((s) => s.id === (p.target as { seat: number }).seat),
+				)
+				if (inUse) throw new HttpError(409, `${inUse.name} uses a seat that was removed. Move it to another seat first.`)
+				const before = settings.raceControl
+				store.update((d) => ({ ...d, settings: { ...d.settings, raceControl: input } }))
+				// A panel on a seat whose addresses changed has to look for its panel again.
+				const changed = input.seats
+					.filter((seat) => {
+						const old = before.seats.find((s) => s.id === seat.id)
+						return JSON.stringify(old?.ips) !== JSON.stringify(seat.ips)
+					})
+					.map((s) => s.id)
+				manager.restartSeats(changed)
+				log.info('Config', 'Seats saved')
+				broadcastConfig()
+				return input
 			},
 		],
 		[

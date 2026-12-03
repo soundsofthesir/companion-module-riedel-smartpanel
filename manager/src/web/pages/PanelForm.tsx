@@ -28,7 +28,7 @@ export function PanelForm({ live, panel, onClose, onSaved }: PanelFormProps) {
 	const [slugTouched, setSlugTouched] = useState(Boolean(panel))
 	const [error, setError] = useState('')
 	const [confirmDelete, setConfirmDelete] = useState(false)
-	const positions = live.settings?.raceControl.positions ?? []
+	const seats = live.settings?.raceControl.seats ?? []
 	const ruleCount = panel ? live.rules.filter((r) => r.panelId === panel.id).length : 0
 
 	const set = <K extends keyof PanelInput>(k: K, v: PanelInput[K]): void => setForm((f) => ({ ...f, [k]: v }))
@@ -113,7 +113,7 @@ export function PanelForm({ live, panel, onClose, onSaved }: PanelFormProps) {
 								'target',
 								e.target.value === 'ip'
 									? { mode: 'ip', host: '' }
-									: { mode: 'raceControl', position: positions[0]?.id ?? 1 },
+									: { mode: 'raceControl', seat: seats[0]?.id ?? 1 },
 							)
 						}
 					>
@@ -134,10 +134,10 @@ export function PanelForm({ live, panel, onClose, onSaved }: PanelFormProps) {
 					<Field label="Seat" htmlFor="pf-seat">
 						<select
 							id="pf-seat"
-							value={form.target.position}
-							onChange={(e) => set('target', { mode: 'raceControl', position: Number(e.target.value) })}
+							value={form.target.seat}
+							onChange={(e) => set('target', { mode: 'raceControl', seat: Number(e.target.value) })}
 						>
-							{positions.map((p) => (
+							{seats.map((p) => (
 								<option key={p.id} value={p.id}>
 									{p.label}
 								</option>

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { formatKeySpec, parseKeySpec } from '../src/shared/keys.js'
 import { parseStatusMessage } from '../src/server/panel/status.js'
 import { decodeDisplayFrame } from '../src/server/panel/display.js'
-import { raceControlIp } from '../src/server/panel/racecontrol.js'
+import { duplicateIps, fillFromPattern, patternIp } from '../src/shared/seats.js'
+import { migrate } from '../src/server/store.js'
 import { DEFAULT_SETTINGS } from '../src/server/store.js'
 import { displayFrame, renderDisplay } from './fake-panel.js'
 
@@ -31,11 +32,45 @@ describe('status replies', () => {
 	})
 })
 
-describe('race control addressing', () => {
-	it('puts each seat in its own block of addresses', () => {
-		const scheme = { ...DEFAULT_SETTINGS.raceControl, subnet: '10.1.2', base: 200, stride: 10 }
-		expect(raceControlIp(scheme, 1, 3)).toBe('10.1.2.203')
-		expect(raceControlIp(scheme, 5, 1)).toBe('10.1.2.241')
+describe('seat table', () => {
+	const pattern = { subnet: '10.1.2', base: 200, stride: 10 }
+
+	it('fills each seat with its own block of addresses, in table order', () => {
+		expect(patternIp(pattern, 0, 3)).toBe('10.1.2.203')
+		expect(patternIp(pattern, 4, 1)).toBe('10.1.2.241')
+		const seats = fillFromPattern({ ...DEFAULT_SETTINGS.raceControl, pattern })
+		expect(seats[1].ips).toMatchObject({ '1': '10.1.2.211', '5': '10.1.2.215' })
+	})
+
+	it('finds an address used twice', () => {
+		const scheme = {
+			...DEFAULT_SETTINGS.raceControl,
+			sessions: [{ id: 1, label: 'A' }],
+			seats: [
+				{ id: 1, label: 'Desk', ips: { '1': '10.0.0.5' } },
+				{ id: 2, label: 'Window', ips: { '1': '10.0.0.5' } },
+			],
+		}
+		expect(duplicateIps(scheme)).toEqual([{ ip: '10.0.0.5', where: ['Desk / A', 'Window / A'] }])
+	})
+
+	it('migrates computed seats and panel positions from the first version', () => {
+		const old = {
+			panels: [{ id: 'p', name: 'F1', target: { mode: 'raceControl', position: 2 } }],
+			settings: {
+				raceControl: {
+					subnet: '10.46.70',
+					base: 200,
+					stride: 10,
+					sessions: [{ id: 1, label: 'F1' }, { id: 3, label: 'F3' }],
+					positions: [{ id: 1, label: 'RD' }, { id: 2, label: 'DRD' }],
+				},
+			},
+		}
+		const data = migrate(old as never)
+		expect(data.panels[0].target).toEqual({ mode: 'raceControl', seat: 2 })
+		expect(data.settings.raceControl.seats[1]).toEqual({ id: 2, label: 'DRD', ips: { '1': '10.46.70.211', '3': '10.46.70.213' } })
+		expect(data.settings.raceControl.pattern).toEqual({ subnet: '10.46.70', base: 200, stride: 10 })
 	})
 })
 

@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import type { PanelConfig, Rule, Settings } from '../shared/types.js'
+import type { PanelConfig, RaceControlScheme, Rule, Settings } from '../shared/types.js'
+import { fillFromPattern } from '../shared/seats.js'
 
 export interface Data {
 	version: 1
@@ -15,14 +16,59 @@ export const DEFAULT_SETTINGS: Settings = {
 	companionUrl: 'http://127.0.0.1:8000',
 	companionWatch: [],
 	rrcs: { host: '', port: 8193 },
-	raceControl: {
-		subnet: '10.0.0',
-		base: 200,
-		stride: 10,
-		sessions: [1, 2, 3, 4, 5].map((id) => ({ id, label: `Session ${id}` })),
-		positions: [1, 2, 3, 4, 5].map((id) => ({ id, label: `Seat ${id}` })),
-	},
+	raceControl: defaultScheme(),
 	passwordHash: '',
+}
+
+function defaultScheme(): RaceControlScheme {
+	const scheme: RaceControlScheme = {
+		sessions: [1, 2, 3, 4, 5].map((id) => ({ id, label: `Session ${id}` })),
+		seats: [1, 2, 3, 4, 5].map((id) => ({ id, label: `Seat ${id}`, ips: {} })),
+		pattern: { subnet: '10.0.0', base: 200, stride: 10 },
+	}
+	return { ...scheme, seats: fillFromPattern(scheme) }
+}
+
+/** Shape written before seats had their own address table. */
+interface LegacyScheme {
+	subnet: string
+	base: number
+	stride: number
+	sessions: RaceControlScheme['sessions']
+	positions: Array<{ id: number; label: string }>
+}
+
+/**
+ * Bring a file from an older version up to date: seats used to be computed
+ * from subnet/base/stride and panels pointed at a `position`. The computed
+ * addresses become the seat table, so nothing changes on the wire.
+ */
+export function migrate(parsed: Partial<Data>): Data {
+	const settings = { ...DEFAULT_SETTINGS, ...parsed.settings } as Settings
+	const rc = settings.raceControl as RaceControlScheme | LegacyScheme
+	if ('positions' in rc) {
+		const pattern = { subnet: rc.subnet, base: rc.base, stride: rc.stride }
+		const scheme: RaceControlScheme = {
+			sessions: rc.sessions,
+			seats: rc.positions.map((p) => ({ ...p, ips: {} })),
+			pattern,
+		}
+		// The old formula used the seat id, not the row, so keep that for existing seats.
+		settings.raceControl = {
+			...scheme,
+			seats: scheme.seats.map((seat) => ({
+				...seat,
+				ips: Object.fromEntries(
+					scheme.sessions.map((s) => [String(s.id), `${pattern.subnet}.${pattern.base + (seat.id - 1) * pattern.stride + s.id}`]),
+				),
+			})),
+		}
+	}
+	const panels = (parsed.panels ?? []).map((p) => {
+		const target = p.target as PanelConfig['target'] | { mode: 'raceControl'; position: number }
+		return 'position' in target ? { ...p, target: { mode: 'raceControl' as const, seat: target.position } } : p
+	})
+	return { ...emptyData(), ...parsed, panels, settings }
 }
 
 function emptyData(): Data {
@@ -58,12 +104,7 @@ export class Store {
 		} catch {
 			return emptyData()
 		}
-		const parsed = JSON.parse(raw) as Partial<Data>
-		return {
-			...emptyData(),
-			...parsed,
-			settings: { ...DEFAULT_SETTINGS, ...parsed.settings },
-		}
+		return migrate(JSON.parse(raw) as Partial<Data>)
 	}
 
 	private save(): void {

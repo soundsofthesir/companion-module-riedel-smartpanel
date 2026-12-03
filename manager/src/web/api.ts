@@ -1,4 +1,4 @@
-import type { PanelConfig, PublicSettings, Rule } from '../shared/types'
+import type { PanelConfig, PublicSettings, RaceControlScheme, Rule } from '../shared/types'
 
 export class ApiError extends Error {
 	constructor(
@@ -22,7 +22,12 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export type PanelInput = Omit<PanelConfig, 'id'>
 export type RuleInput = Omit<Rule, 'id'>
-export type SettingsInput = Omit<PublicSettings, 'hasPassword'>
+export type SettingsInput = Omit<PublicSettings, 'hasPassword' | 'raceControl'>
+
+/** The editable settings, without the password flag or the seat table (which has its own page). */
+export function settingsInput(s: PublicSettings): SettingsInput {
+	return { companionUrl: s.companionUrl, companionWatch: s.companionWatch, rrcs: s.rrcs }
+}
 
 export interface ImportCandidate {
 	label: string
@@ -46,6 +51,7 @@ export const api = {
 	deleteRule: (id: string) => request('DELETE', `/api/rules/${id}`),
 	runRule: (id: string) => request('POST', `/api/rules/${id}/run`),
 	saveSettings: (s: SettingsInput) => request<PublicSettings>('PUT', '/api/settings', s),
+	saveSeats: (scheme: RaceControlScheme) => request<RaceControlScheme>('PUT', '/api/seats', scheme),
 	setPassword: (password: string) => request('PUT', '/api/settings/password', { password }),
 	setCustom: (name: string, value: string) => request('PUT', `/api/custom/${encodeURIComponent(name)}`, { value }),
 	deleteCustom: (name: string) => request('DELETE', `/api/custom/${encodeURIComponent(name)}`),

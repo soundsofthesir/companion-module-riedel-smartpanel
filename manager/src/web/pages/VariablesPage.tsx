@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { api, errorMessage } from '../api'
+import { api, errorMessage, settingsInput } from '../api'
 import type { LiveState } from '../live'
 
 const COMPANION_POLL_MS = 2000
@@ -46,7 +46,7 @@ export function VariablesPage({ live }: { live: LiveState }) {
 	const addWatch = (): Promise<void> =>
 		attempt(async () => {
 			if (!live.settings) return
-			const { hasPassword: _, ...settings } = live.settings
+			const settings = settingsInput(live.settings)
 			await api.saveSettings({ ...settings, companionWatch: [...new Set([...settings.companionWatch, watch.trim()])] })
 			setWatch('')
 		})
@@ -54,7 +54,7 @@ export function VariablesPage({ live }: { live: LiveState }) {
 	const removeWatch = (id: string): Promise<void> =>
 		attempt(async () => {
 			if (!live.settings) return
-			const { hasPassword: _, ...settings } = live.settings
+			const settings = settingsInput(live.settings)
 			await api.saveSettings({ ...settings, companionWatch: settings.companionWatch.filter((w) => w !== id) })
 		})
 

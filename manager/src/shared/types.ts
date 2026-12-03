@@ -7,7 +7,7 @@
 export type PanelTarget =
 	| { mode: 'ip'; host: string }
 	/** Race control seat: the address depends on which session is online. */
-	| { mode: 'raceControl'; position: number }
+	| { mode: 'raceControl'; seat: number }
 
 export interface ArtistAddress {
 	node: number
@@ -79,12 +79,27 @@ export interface Rule {
 	actions: ActionStep[]
 }
 
-export interface RaceControlScheme {
+export interface Label {
+	id: number
+	label: string
+}
+
+export interface Seat extends Label {
+	/** Address per session id. An empty or missing entry means the seat has no panel in that session. */
+	ips: Record<string, string>
+}
+
+/** Fills the seat table when addresses follow `base + (seat - 1) * stride + session`. */
+export interface SeatPattern {
 	subnet: string
 	base: number
 	stride: number
-	sessions: Array<{ id: number; label: string }>
-	positions: Array<{ id: number; label: string }>
+}
+
+export interface RaceControlScheme {
+	sessions: Label[]
+	seats: Seat[]
+	pattern: SeatPattern
 }
 
 export interface Settings {

@@ -18,7 +18,7 @@ export const panelInput = z.object({
 	slug,
 	target: z.discriminatedUnion('mode', [
 		z.object({ mode: z.literal('ip'), host }),
-		z.object({ mode: z.literal('raceControl'), position: z.number().int().min(1).max(50) }),
+		z.object({ mode: z.literal('raceControl'), seat: z.number().int().min(1).max(999) }),
 	]),
 	port: z.number().int().min(1).max(65535),
 	enabled: z.boolean(),
@@ -49,20 +49,38 @@ export const ruleInput = z.object({
 		.max(50),
 })
 
-const label = z.object({ id: z.number().int().min(0).max(254), label: z.string().trim().min(1).max(64) })
-
 export const settingsInput = z.object({
 	companionUrl: z.string().trim().url(),
 	companionWatch: z.array(z.string().regex(/^[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+$/)).max(500),
 	rrcs: z.object({ host: z.union([host, z.literal('')]), port: z.number().int().min(1).max(65535) }),
-	raceControl: z.object({
-		subnet: z.string().regex(/^\d{1,3}\.\d{1,3}\.\d{1,3}$/, 'Subnet is the first three octets, e.g. 10.0.0'),
-		base: z.number().int().min(0).max(254),
-		stride: z.number().int().min(1).max(50),
-		sessions: z.array(label).min(1).max(20),
-		positions: z.array(label).min(1).max(50),
-	}),
 })
+
+const label = z.object({ id: z.number().int().min(1).max(999), label: z.string().trim().min(1, 'Every name needs text').max(64) })
+const ipv4 = z
+	.string()
+	.trim()
+	.refine((v) => v === '' || isIpv4(v), 'Not an IPv4 address')
+
+function isIpv4(value: string): boolean {
+	const parts = value.split('.')
+	return parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255)
+}
+
+const uniqueIds = (items: Array<{ id: number }>): boolean => new Set(items.map((i) => i.id)).size === items.length
+
+export const seatsInput = z
+	.object({
+		sessions: z.array(label).min(1).max(20).refine(uniqueIds, 'Session ids repeat'),
+		seats: z
+			.array(label.extend({ ips: z.record(z.string().regex(/^\d+$/), ipv4) }))
+			.max(100)
+			.refine(uniqueIds, 'Seat ids repeat'),
+		pattern: z.object({
+			subnet: z.string().regex(/^\d{1,3}\.\d{1,3}\.\d{1,3}$/, 'Subnet is the first three octets, e.g. 10.0.0'),
+			base: z.number().int().min(0).max(254),
+			stride: z.number().int().min(1).max(50),
+		}),
+	})
 
 export const customInput = z.object({ value: z.string().max(2000) })
 export const customName = z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/)

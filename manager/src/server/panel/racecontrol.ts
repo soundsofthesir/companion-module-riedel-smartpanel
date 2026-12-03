@@ -1,17 +1,6 @@
 import WebSocket from 'ws'
 import type { RaceControlScheme } from '../../shared/types.js'
 
-/**
- * Race control addressing: each seat owns a block of `stride` addresses and
- * each session picks one address in that block. Only the address for the
- * session currently running answers.
- *
- *     last octet = base + (position - 1) * stride + session
- */
-export function raceControlIp(scheme: RaceControlScheme, position: number, session: number): string {
-	return `${scheme.subnet}.${scheme.base + (position - 1) * scheme.stride + session}`
-}
-
 export interface ResolvedSeat {
 	session: number
 	host: string
@@ -37,14 +26,21 @@ export function probe(host: string, port: number, timeoutMs: number): Promise<bo
 	})
 }
 
-/** Probe every session address for a seat at once and return the one that answers. */
+/**
+ * A race control seat has one address per session and only the session that
+ * is running answers. Probe them all at once and return the one that does.
+ */
 export async function resolveSeat(
 	scheme: RaceControlScheme,
-	position: number,
+	seatId: number,
 	port: number,
 	timeoutMs = 2000,
 ): Promise<ResolvedSeat | undefined> {
-	const candidates = scheme.sessions.map((s) => ({ session: s.id, host: raceControlIp(scheme, position, s.id) }))
+	const seat = scheme.seats.find((s) => s.id === seatId)
+	if (!seat) return undefined
+	const candidates = scheme.sessions
+		.map((s) => ({ session: s.id, host: (seat.ips[String(s.id)] ?? '').trim() }))
+		.filter((c) => c.host !== '')
 	const results = await Promise.all(candidates.map(async (c) => ({ ...c, ok: await probe(c.host, port, timeoutMs) })))
 	const hit = results.find((r) => r.ok)
 	return hit ? { session: hit.session, host: hit.host } : undefined

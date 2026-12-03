@@ -6,7 +6,8 @@ Live on vsrv-cmp-01: http://10.46.85.11:8090
 
 ## What it does
 
-- **Panels.** Add a panel by IP or as a race control seat (the address follows whichever session is online). Panels can be imported from the Smart Panel connections already in Companion; imported panels start switched off.
+- **Panels.** Add a panel by IP or as a race control seat (the address follows whichever session is online).
+- **Seats.** The Seats page is a table of race control seats by session: rename seats and sessions, and set the address of each seat in each session. "Fill from pattern" fills the whole table from subnet, base and step. Saving refuses an address used twice and removing a seat a panel still uses; a panel on a seat whose addresses changed reconnects. Panels can be imported from the Smart Panel connections already in Companion; imported panels start switched off.
 - **Watched keys.** Only watched keys publish variables and fire rules. Toggle a key in its side panel.
 - **Rules.** One rule per key and trigger (press, release, lever up/down/centre, dial turn). A rule has an optional condition and a list of actions that run in order.
 - **Variables.** `$(namespace:name)`, the same syntax as Companion. Each panel publishes under its variable id. `custom:` holds user variables, `internal:` has time and counts, and `event:` (key, sub_panel, trigger, steps, panel) is available inside a rule. Any other namespace is read from Companion's HTTP API, so `$(RC1-RD:key_5_muted)` or another module's variables work in conditions too.
@@ -15,7 +16,7 @@ Live on vsrv-cmp-01: http://10.46.85.11:8090
 
 | Variable | Value |
 | --- | --- |
-| `link`, `keys`, `host`, `session` | Connection state, key event link, resolved address, race control session |
+| `link`, `keys`, `host`, `seat`, `session` | Connection state, key event link, resolved address, race control seat and session |
 | `device_name`, `firmware_version`, `panel_type`, `serial_number` | Device info |
 | `health`, `alarm_count`, `ptp_status`, `ptp_master`, `identify`, `artist_status`, `artist_name` | Status |
 | `panels` | Attached panels, e.g. `0,1` |

@@ -110,6 +110,11 @@ export class PanelConnection extends EventEmitter {
 		this.vars.clear(this.config.slug)
 	}
 
+	restart(): void {
+		this.stop()
+		this.start()
+	}
+
 	/**
 	 * Apply edited settings. Only a change to how the panel is reached or read
 	 * reconnects; renaming it or changing its watched keys does not.
@@ -199,11 +204,10 @@ export class PanelConnection extends EventEmitter {
 		const { target } = this.config
 		if (target.mode === 'ip') return target.host.trim() || undefined
 		this.setStatus({ link: 'resolving', error: '' })
-		const seat = await resolveSeat(this.scheme(), target.position, this.config.port)
-		if (seat) {
-			const label = this.scheme().sessions.find((s) => s.id === seat.session)?.label ?? `Session ${seat.session}`
-			this.vars.set(this.config.slug, { session: label })
-		}
+		const seat = await resolveSeat(this.scheme(), target.seat, this.config.port)
+		const seatLabel = this.scheme().seats.find((s) => s.id === target.seat)?.label ?? ''
+		const session = seat ? (this.scheme().sessions.find((s) => s.id === seat.session)?.label ?? `Session ${seat.session}`) : ''
+		this.vars.set(this.config.slug, { seat: seatLabel, session })
 		return seat?.host
 	}
 
