@@ -1,5 +1,6 @@
 import { formatKeySpec, parseKeySpec } from '../../shared/keys'
 import { VarInput } from './VarInput'
+import { keyBanks } from '../pages/KeyGrid'
 
 const FIRED = '$(event:key)'
 const COLS = 8
@@ -56,17 +57,21 @@ export function KeyPicker({ id, value, keyCount, variables, onChange }: KeyPicke
 			>
 				Key that fired
 			</button>
-			<div className="picker-grid" style={{ gridTemplateColumns: `repeat(${COLS}, 1fr)` }} role="group" aria-label="Keys">
-				{Array.from({ length: keyCount }, (_, i) => i + 1).map((key) => (
-					<button
-						type="button"
-						key={key}
-						className={selected.has(key) ? 'on' : ''}
-						aria-pressed={selected.has(key)}
-						onClick={() => toggle(key)}
-					>
-						{key}
-					</button>
+			<div className="picker-banks" role="group" aria-label="Keys">
+				{keyBanks(Array.from({ length: keyCount }, (_, i) => i + 1)).map((bank) => (
+					<div key={bank[0]} className="picker-grid" style={{ gridTemplateColumns: `repeat(${COLS}, 1fr)` }}>
+						{bank.map((key) => (
+							<button
+								type="button"
+								key={key}
+								className={selected.has(key) ? 'on' : ''}
+								aria-pressed={selected.has(key)}
+								onClick={() => toggle(key)}
+							>
+								{key}
+							</button>
+						))}
+					</div>
 				))}
 			</div>
 			<VarInput id={id} value={value} variables={variables} placeholder="1-4,7" onChange={onChange} />

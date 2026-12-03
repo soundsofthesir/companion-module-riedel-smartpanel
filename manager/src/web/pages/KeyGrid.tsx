@@ -13,6 +13,18 @@ interface KeyGridProps {
 	onSelect: (key: number) => void
 }
 
+/**
+ * Keys as they sit on the hardware: one block of eight columns per keybank
+ * display, the blocks side by side. A master's top row reads 1-8 then 17-24
+ * and its bottom row 9-16 then 25-32; an expansion panel is 1-8 then 9-16.
+ */
+export function keyBanks(keys: number[]): number[][] {
+	const perBank = keys.length > 16 ? 16 : 8
+	const banks: number[][] = []
+	for (let i = 0; i < keys.length; i += perBank) banks.push(keys.slice(i, i + perBank))
+	return banks
+}
+
 const triggerLabel = (id: string): string => TRIGGERS.find((t) => t.id === id)?.label ?? id
 
 interface Hover {
@@ -33,8 +45,7 @@ export function KeyGrid({ panel, subPanel, variables, rules, panels, selected, o
 
 	const watched = new Set(parseKeySpec(panel.watchedKeys[String(subPanel)] ?? ''))
 	const keys = Array.from({ length: keyCount(subPanel) }, (_, i) => i + 1)
-	// The master draws keys 1-16 on one display and 17-32 on the other: one row each.
-	const banks = subPanel === 0 ? [keys.slice(0, 16), keys.slice(16)] : [keys]
+	const banks = keyBanks(keys)
 
 	return (
 		<div className="key-banks">

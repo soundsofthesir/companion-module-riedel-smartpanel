@@ -189,3 +189,16 @@ describe('clipboard expiry', async () => {
 		expect(expired(1000, 1000 + CLIPBOARD_TTL_MS)).toBe(true)
 	})
 })
+
+describe('key grid layout', async () => {
+	const { keyBanks } = await import('../src/web/pages/KeyGrid.js')
+	const range = (n: number) => Array.from({ length: n }, (_, i) => i + 1)
+	it('lays the master out as two displays: 1-16 beside 17-32', () => {
+		const [left, right] = keyBanks(range(32))
+		expect(left).toEqual(range(16))
+		expect(right).toEqual(range(16).map((k) => k + 16))
+	})
+	it('lays an expansion panel out as 1-8 beside 9-16', () => {
+		expect(keyBanks(range(16))).toEqual([range(8), range(8).map((k) => k + 8)])
+	})
+})
