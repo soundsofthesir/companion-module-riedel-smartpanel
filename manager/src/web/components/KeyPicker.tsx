@@ -10,6 +10,8 @@ interface KeyPickerProps {
 	/** Key spec, e.g. `$(event:key),1-4`. */
 	value: string
 	keyCount: number
+	/** The firing key, when it sits on a different attached panel from the one this action aims at. */
+	fired?: { key: number; panel: string }
 	variables: string[]
 	onChange: (value: string) => void
 }
@@ -39,7 +41,7 @@ export function buildSpec({ fired, keys, extra }: ParsedSpec): string {
 }
 
 /** Click keys to target them; the text field below holds the same list for ranges or variables. */
-export function KeyPicker({ id, value, keyCount, variables, onChange }: KeyPickerProps) {
+export function KeyPicker({ id, value, keyCount, fired, variables, onChange }: KeyPickerProps) {
 	const spec = parseSpec(value)
 	const selected = new Set(spec.keys)
 	const toggle = (key: number): void => {
@@ -51,11 +53,12 @@ export function KeyPicker({ id, value, keyCount, variables, onChange }: KeyPicke
 		<div className="key-picker">
 			<button
 				type="button"
-				className={`fired ${spec.fired ? 'on' : ''}`}
+				className={`fired ${spec.fired ? 'on' : ''} ${spec.fired && fired && fired.key > keyCount ? 'missing' : ''}`}
+				title={fired && fired.key > keyCount ? `${fired.panel} has no key ${fired.key}` : undefined}
 				aria-pressed={spec.fired}
 				onClick={() => onChange(buildSpec({ ...spec, fired: !spec.fired }))}
 			>
-				Key that fired
+				{fired ? `Key ${fired.key} on ${fired.panel}` : 'Key that fired'}
 			</button>
 			<div className="picker-banks" role="group" aria-label="Keys">
 				{keyBanks(Array.from({ length: keyCount }, (_, i) => i + 1)).map((bank) => (

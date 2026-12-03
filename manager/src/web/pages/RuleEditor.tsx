@@ -110,6 +110,7 @@ export function RuleEditor({ live, panel, rule, defaultOpen = false }: RuleEdito
 								live={live}
 								panel={panel}
 								subPanel={form.subPanel}
+								firedKey={form.key}
 								variables={variables}
 							/>
 						</section>

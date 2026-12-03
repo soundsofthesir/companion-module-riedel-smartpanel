@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import type { ActionStep, PanelConfig, PanelStatus, Rule } from '../shared/types.js'
 import { SELF_PANEL, defaultOptions } from '../shared/actions.js'
 import { evaluateCondition, substitute, type Lookup } from './expressions.js'
-import { parseKeySpec, subPanelPrefix } from '../shared/keys.js'
+import { keysOn, parseKeySpec, subPanelPrefix } from '../shared/keys.js'
 import { PanelConnection, type KeyEvent } from './panel/connection.js'
 import { pressKeyMomentary, TRIGGER_ENCODER_MUTE, describeErrorCode } from './rrcs.js'
 import type { CompanionClient } from './companion.js'
@@ -18,7 +18,11 @@ interface RunContext {
 	rule: Rule
 	event: KeyEvent
 	lookup: Lookup
+	/** Log source, e.g. "F1-DRD key 17". */
+	label: string
 }
+
+const PANEL_NAMES = ['Master', 'Expansion 1', 'Expansion 2', 'Expansion 3', 'Expansion 4']
 
 /**
  * Owns every panel connection, routes key events to rules and runs their
@@ -166,7 +170,7 @@ export class PanelManager extends EventEmitter {
 			this.log.error(label, `Condition "${rule.condition}" is invalid: ${errorText(error)}`)
 			return
 		}
-		const ctx: RunContext = { rule, event, lookup }
+		const ctx: RunContext = { rule, event, lookup, label }
 		for (const step of this.takeStep(rule, panel?.slug)) {
 			try {
 				await this.runAction(step, ctx)
@@ -198,29 +202,40 @@ export class PanelManager extends EventEmitter {
 		}
 		const target = (): PanelConnection => this.targetPanel(String(o.panel), ctx.rule.panelId)
 		const subPanel = Number(o.subPanel ?? 0)
+		/** The keys the action names, less any its attached panel does not have. */
+		const keys = async (): Promise<number[]> => {
+			const all = parseKeySpec(await text('keys'))
+			const missing = all.filter((k) => k > keysOn(subPanel))
+			if (missing.length)
+				this.log.warn(ctx.label, `${PANEL_NAMES[subPanel] ?? `Panel ${subPanel}`} has no key ${missing.join(', ')}; skipped`)
+			return all.filter((k) => k <= keysOn(subPanel))
+		}
 
 		switch (step.type) {
 			case 'key_toggle_mute':
-				await target().pressKeys(subPanel, parseKeySpec(await text('keys')))
+				await target().pressKeys(subPanel, await keys())
 				return
 			case 'key_mute':
 			case 'key_unmute': {
 				// A press toggles, so only press the keys not already in the wanted state.
 				const conn = target()
 				const wantMuted = step.type === 'key_mute'
-				const toPress = parseKeySpec(await text('keys')).filter((k) => {
-					const muted = conn.keyState(subPanel, k).muted
-					if (muted === undefined) throw new Error(`mute state of key ${k} is unknown (watch it and read displays)`)
-					return muted !== wantMuted
-				})
-				await conn.pressKeys(subPanel, toPress)
+				const wanted = await keys()
+				const unknown = wanted.filter((k) => conn.keyState(subPanel, k).muted === undefined)
+				if (unknown.length === wanted.length && wanted.length > 0)
+					throw new Error(`mute state of key ${unknown.join(', ')} is unknown (watch it and read displays)`)
+				if (unknown.length) this.log.warn(ctx.label, `Mute state of key ${unknown.join(', ')} is unknown; skipped`)
+				await conn.pressKeys(
+					subPanel,
+					wanted.filter((k) => !unknown.includes(k) && conn.keyState(subPanel, k).muted !== wantMuted),
+				)
 				return
 			}
 			case 'key_press':
-				await target().pressKeys(subPanel, parseKeySpec(await text('keys')), await num('holdMs'))
+				await target().pressKeys(subPanel, await keys(), await num('holdMs'))
 				return
 			case 'volume_step':
-				await target().turnKeys(subPanel, parseKeySpec(await text('keys')), Math.round(await num('steps')))
+				await target().turnKeys(subPanel, await keys(), Math.round(await num('steps')))
 				return
 			case 'artist_mute':
 				await this.artistMute(String(o.panel), ctx.rule.panelId, subPanel, await num('page'), await num('key'))

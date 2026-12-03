@@ -41,11 +41,13 @@ const panelBody = (): Omit<PanelConfig, 'id'> => ({
 	watchedKeys: { '0': '1-8', '1': '1-4' },
 })
 
+let log: Logger
+
 beforeEach(async () => {
 	panel = new FakePanel()
 	dir = mkdtempSync(join(tmpdir(), 'pm-'))
 	const store = new Store(join(dir, 'data.json'))
-	const log = new Logger()
+	log = new Logger()
 	vars = new VariableStore(10)
 	manager = new PanelManager(store, vars, log, new CompanionClient(() => 'http://127.0.0.1:1'))
 	manager.start()
@@ -150,6 +152,22 @@ describe('panel connection', () => {
 		await waitFor(() => panel.commands('/LiveView/SimulateButton').length === 2)
 		// Only key 6 (keyId 5) is muted, so only it is pressed.
 		expect(panel.commands('/LiveView/SimulateButton').map((c) => c.body.keyId)).toEqual([5, 5])
+	})
+
+	it('still mutes the known keys when another key in the list cannot be read', async () => {
+		const { data: p } = await api<PanelConfig>('POST', '/api/panels', panelBody())
+		await waitFor(() => panel.liveClients === 1)
+		// Only display 0 (keys 1-16) is drawn, so key 20's state is unknown.
+		panel.pushBinary(displayFrame(0, 0, renderDisplay(2, [], {})))
+		await waitFor(() => vars.get('desk1', 'key_6_muted') === 'false')
+		await api('POST', '/api/rules', {
+			panelId: p.id, subPanel: 0, key: 1, trigger: 'press', enabled: true, name: '', condition: '',
+			steps: [[{ id: 'a', type: 'key_mute', options: { keys: '6,20' } }]],
+		})
+		panel.pushLive('/LiveView/ButtonStateChanged', { panelId: 0, keyId: 0, buttonState: 'Pressed' })
+		await waitFor(() => panel.commands('/LiveView/SimulateButton').length === 2)
+		expect(panel.commands('/LiveView/SimulateButton').map((c) => c.body.keyId)).toEqual([5, 5])
+		expect(log.recent().some((e) => e.message.includes('key 20 is unknown; skipped'))).toBe(true)
 	})
 
 	it('runs the next step on each press and wraps after the last', async () => {

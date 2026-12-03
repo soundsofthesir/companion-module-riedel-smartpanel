@@ -19,7 +19,7 @@ export function keyStateFrom(vars: Record<string, string>, slug: string, sub: nu
 }
 
 /** Keys on an attached panel: 32 on the master, 16 on an expansion panel. */
-export const keyCount = (sub: number): number => (sub === 0 ? 32 : 16)
+export { keysOn as keyCount } from '../shared/keys'
 
 export function subPanelLabel(sub: number): string {
 	return sub === 0 ? 'Master' : `Expansion ${sub}`

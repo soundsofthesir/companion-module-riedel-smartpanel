@@ -14,11 +14,13 @@ interface ActionListProps {
 	panel: PanelConfig
 	/** The attached panel the rule's key is on; new actions aim at it. */
 	subPanel: number
+	/** The rule's own key, which `$(event:key)` stands for. */
+	firedKey: number
 	variables: string[]
 }
 
 /** One list of actions that run in order, with copy, cut, paste and drag to reorder. */
-export function ActionList({ actions, onChange, live, panel, subPanel, variables }: ActionListProps) {
+export function ActionList({ actions, onChange, live, panel, subPanel, firedKey, variables }: ActionListProps) {
 	const optionsFor = (type: ActionType): Record<string, OptionValue> => {
 		const options = defaultOptions(type)
 		return 'subPanel' in options ? { ...options, subPanel } : options
@@ -157,6 +159,11 @@ export function ActionList({ actions, onChange, live, panel, subPanel, variables
 									panel={panel}
 									variables={variables}
 									keyCount={keyCount(Number(step.options.subPanel ?? 0))}
+									fired={
+										Number(step.options.subPanel ?? 0) === subPanel
+											? undefined
+											: { key: firedKey, panel: subPanelLabel(Number(step.options.subPanel ?? 0)) }
+									}
 									onChange={(v) => setAction(step.id, { ...step, options: { ...step.options, [opt.id]: v } })}
 								/>
 							))}
@@ -199,10 +206,12 @@ interface OptionFieldProps {
 	panel: PanelConfig
 	variables: string[]
 	keyCount: number
+	/** Set when the action aims at a different attached panel from the rule's key. */
+	fired?: { key: number; panel: string }
 	onChange: (value: OptionValue) => void
 }
 
-function OptionField({ opt, value, live, panel, variables, keyCount, onChange }: OptionFieldProps) {
+function OptionField({ opt, value, live, panel, variables, keyCount, fired, onChange }: OptionFieldProps) {
 	const id = useId()
 	let input
 	switch (opt.kind) {
@@ -254,7 +263,16 @@ function OptionField({ opt, value, live, panel, variables, keyCount, onChange }:
 			)
 			break
 		case 'keys':
-			input = <KeyPicker id={id} value={String(value)} keyCount={keyCount} variables={variables} onChange={onChange} />
+			input = (
+				<KeyPicker
+					id={id}
+					value={String(value)}
+					keyCount={keyCount}
+					fired={fired}
+					variables={variables}
+					onChange={onChange}
+				/>
+			)
 			break
 		default:
 			input = <VarInput id={id} value={String(value)} variables={variables} onChange={onChange} />

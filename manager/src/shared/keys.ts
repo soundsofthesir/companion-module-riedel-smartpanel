@@ -35,6 +35,9 @@ export function formatKeySpec(keys: number[]): string {
 	return parts.join(',')
 }
 
+/** Keys on an attached panel: 32 on the master, 16 on an expansion panel. */
+export const keysOn = (subPanel: number): number => (subPanel === 0 ? MAX_KEY : 16)
+
 /** Variable prefix for an attached panel: none for the master, `p2_` for expansion 2. Matches the Companion module. */
 export function subPanelPrefix(subPanel: number): string {
 	return subPanel === 0 ? '' : `p${subPanel}_`
