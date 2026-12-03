@@ -18,18 +18,14 @@ type Editing = { mode: 'new' } | { mode: 'edit'; panel: PanelConfig } | null
 export function PanelsPage({ live, selectedId, onSelect }: PanelsPageProps) {
 	const [editing, setEditing] = useState<Editing>(null)
 	const [importing, setImporting] = useState(false)
-	const [subPanel, setSubPanel] = useState(0)
-	const [key, setKey] = useState<number | null>(null)
+	const [selected, setSelected] = useState<{ subPanel: number; key: number } | null>(null)
 
 	const panel = live.panels.find((p) => p.id === selectedId) ?? live.panels[0]
 	const status = panel ? live.status[panel.id] : undefined
 	const seatLabel = (id: number): string =>
 		live.settings?.raceControl.seats.find((p) => p.id === id)?.label ?? `Seat ${id}`
 
-	useEffect(() => {
-		setSubPanel(0)
-		setKey(null)
-	}, [panel?.id])
+	useEffect(() => setSelected(null), [panel?.id])
 
 	const subPanels = status?.subPanels ?? [0]
 	const rulesHere = panel ? live.rules.filter((r) => r.panelId === panel.id) : []
@@ -97,42 +93,30 @@ export function PanelsPage({ live, selectedId, onSelect }: PanelsPageProps) {
 						</div>
 					</header>
 
-					{subPanels.length > 1 && (
-						<div className="tabs" role="tablist">
-							{subPanels.map((s) => (
-								<button
-									key={s}
-									role="tab"
-									aria-selected={s === subPanel}
-									className={s === subPanel ? 'active' : ''}
-									onClick={() => {
-										setSubPanel(s)
-										setKey(null)
-									}}
-								>
-									{subPanelLabel(s)}
-								</button>
+					<div className="detail-body">
+						<div className="sub-panels">
+							{subPanels.map((sp) => (
+								<section key={sp} className="sub-panel" aria-label={subPanelLabel(sp)}>
+									{subPanels.length > 1 && <h3>{subPanelLabel(sp)}</h3>}
+									<KeyGrid
+										panel={panel}
+										subPanel={sp}
+										variables={live.variables}
+										rules={rulesHere}
+										selected={selected?.subPanel === sp ? selected.key : null}
+										onSelect={(key) => setSelected({ subPanel: sp, key })}
+									/>
+								</section>
 							))}
 						</div>
-					)}
-
-					<div className="detail-body">
-						<KeyGrid
-							panel={panel}
-							subPanel={subPanel}
-							variables={live.variables}
-							rules={rulesHere}
-							selected={key}
-							onSelect={setKey}
-						/>
-						{key !== null && (
+						{selected && (
 							<KeyDrawer
-								key={`${panel.id}:${subPanel}:${key}`}
+								key={`${panel.id}:${selected.subPanel}:${selected.key}`}
 								live={live}
 								panel={panel}
-								subPanel={subPanel}
-								keyNumber={key}
-								onClose={() => setKey(null)}
+								subPanel={selected.subPanel}
+								keyNumber={selected.key}
+								onClose={() => setSelected(null)}
 							/>
 						)}
 					</div>

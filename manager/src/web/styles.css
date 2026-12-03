@@ -503,29 +503,6 @@ label.inline,
 	gap: 8px;
 }
 
-.tabs {
-	display: flex;
-	gap: 4px;
-	padding: 0 24px;
-	border-bottom: 1px solid var(--line);
-}
-.tabs button {
-	height: 36px;
-	border: 0;
-	border-radius: 0;
-	background: transparent;
-	color: var(--text-dim);
-	box-shadow: inset 0 -2px 0 transparent;
-}
-.tabs button:hover:not(:disabled) {
-	background: transparent;
-	color: var(--text);
-}
-.tabs button.active {
-	color: var(--text);
-	box-shadow: inset 0 -2px 0 var(--select);
-}
-
 .detail-body {
 	display: flex;
 	flex: 1;
@@ -533,13 +510,31 @@ label.inline,
 }
 
 /* Key grid: drawn like the hardware's two keybank displays. */
-.key-banks {
+.sub-panels {
 	flex: 1;
+	min-width: 0;
 	overflow: auto;
+	padding: 4px 24px 32px;
+}
+.sub-panel {
+	max-width: 1000px;
+	padding: 16px 0 20px;
+}
+.sub-panel + .sub-panel {
+	border-top: 1px solid var(--line);
+}
+.sub-panel h3 {
+	margin: 0 0 10px;
+	font-size: var(--text-sm);
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--text-dim);
+}
+.key-banks {
 	display: flex;
 	flex-direction: column;
 	gap: 14px;
-	padding: 20px 24px 32px;
 }
 .key-grid {
 	display: grid;
