@@ -54,14 +54,16 @@ export class FakePanel {
 	readonly received: Sent[] = []
 	private server: WebSocketServer
 	private live = new Set<WebSocket>()
+	private onLive: Array<() => void> = []
 
-	constructor() {
-		this.server = new WebSocketServer({ port: 0, host: '127.0.0.1' })
+	constructor(port = 0) {
+		this.server = new WebSocketServer({ port, host: '127.0.0.1' })
 		this.server.on('connection', (ws, req) => {
 			const path = req.url ?? ''
 			if (path === '/live-view') {
 				this.live.add(ws)
 				ws.on('close', () => this.live.delete(ws))
+				setTimeout(() => this.onLive.forEach((f) => f()), 50)
 			}
 			ws.on('message', (data) => {
 				const msg = JSON.parse(String(data)) as { topic: string; body: Record<string, unknown> }
@@ -72,6 +74,11 @@ export class FakePanel {
 					ws.send(JSON.stringify({ topic: '/LiveView/FetchPanelInfoResponse', body: { panels: [{ panelId: 0 }, { panelId: 1 }] } }))
 			})
 		})
+	}
+
+	/** Run when a client opens /live-view, e.g. to send the current displays. */
+	onLiveConnect(fn: () => void): void {
+		this.onLive.push(fn)
 	}
 
 	get port(): number {
@@ -96,6 +103,7 @@ export class FakePanel {
 
 	close(): Promise<void> {
 		for (const ws of this.server.clients) ws.terminate()
+		this.onLive = []
 		return new Promise((resolve) => this.server.close(() => resolve()))
 	}
 }

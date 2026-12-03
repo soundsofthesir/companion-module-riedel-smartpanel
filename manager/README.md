@@ -1,0 +1,85 @@
+# Panel Manager
+
+A web app that connects straight to Riedel Smart Panels, shows their live state and runs actions when a key, lever or dial is used. It replaces the per-connection setup in the Companion module with one page per panel.
+
+Live on vsrv-cmp-01: http://10.46.85.11:8090
+
+## What it does
+
+- **Panels.** Add a panel by IP or as a race control seat (the address follows whichever session is online). Panels can be imported from the Smart Panel connections already in Companion; imported panels start switched off.
+- **Watched keys.** Only watched keys publish variables and fire rules. Toggle a key in its side panel.
+- **Rules.** One rule per key and trigger (press, release, lever up/down/centre, dial turn). A rule has an optional condition and a list of actions that run in order.
+- **Variables.** `$(namespace:name)`, the same syntax as Companion. Each panel publishes under its variable id. `custom:` holds user variables, `internal:` has time and counts, and `event:` (key, sub_panel, trigger, steps, panel) is available inside a rule. Any other namespace is read from Companion's HTTP API, so `$(RC1-RD:key_5_muted)` or another module's variables work in conditions too.
+
+### Panel variables
+
+| Variable | Value |
+| --- | --- |
+| `link`, `keys`, `host`, `session` | Connection state, key event link, resolved address, race control session |
+| `device_name`, `firmware_version`, `panel_type`, `serial_number` | Device info |
+| `health`, `alarm_count`, `ptp_status`, `ptp_master`, `identify`, `artist_status`, `artist_name` | Status |
+| `panels` | Attached panels, e.g. `0,1` |
+| `key_N_muted`, `key_N_volume`, `key_N_lever`, `key_N_button` | Per watched key. Expansion panels add a prefix: `p1_key_N_muted` |
+| `muted_keys`, `last_key`, `last_trigger`, `last_steps` | Summaries |
+
+Mute and volume are read from the rendered key displays (the panel API has no field for them), using the same method as the Companion module.
+
+### Actions
+
+Mute keys (toggle, or set muted/unmuted using the read mute state), press keys, turn key volume, toggle mute on any page via Artist (RRCS), identify, set variable, press a Companion button, set a Companion custom variable, HTTP request, wait, write to log.
+
+## Layout
+
+```
+src/server/        Node service
+  index.ts         entry: env, wiring
+  panel/           one panel: sockets, status replies, display decoding, race control lookup
+  manager.ts       connections, rules and actions
+  http.ts          JSON API, static files, /live socket
+  expressions.ts   $(ns:name) substitution and conditions (no eval)
+  store.ts         config in one JSON file, written atomically
+src/shared/        types, action definitions and key specs used by both sides
+src/web/           React app (Vite)
+test/              vitest, including a simulated panel
+scripts/           deploy.sh, simulate.ts
+```
+
+The RRCS client is a copy of `../src/rrcs.ts`; keep the two in step.
+
+## Run, test, build
+
+```sh
+npm install
+npm test                       # unit and integration tests
+npm run typecheck
+npx tsx scripts/simulate.ts 3  # three fake panels on 127.0.0.1:9101-9103
+npm run dev:server             # API on :8090
+npm run dev:web                # page on :5173, proxied to :8090
+npm run build                  # dist/server.js (single bundled file) and dist/web/
+```
+
+Environment: `PORT` (8090), `HOST` (0.0.0.0), `DATA_FILE` (`~/.panel-manager/data.json`), `COMPANION_DB` (Companion's `db.sqlite`, for import).
+
+## Deploy
+
+```sh
+npm run deploy
+```
+
+This builds, runs the tests, copies `dist/` to `~/panel-manager` on vsrv-cmp-01, installs Node 22 in `~/.local/node-v22` if needed and restarts the `panel-manager` user service. The config file is never touched by a deploy.
+
+On the host:
+
+```sh
+systemctl --user status panel-manager
+journalctl --user -u panel-manager -f
+```
+
+The service only survives logout and reboot with linger on (`sudo loginctl enable-linger mbarlow`, once).
+
+## Decisions
+
+- Separate service rather than more Companion module code: Companion's one-connection-per-panel model is what made the setup messy.
+- It runs alongside Companion. A panel driven by both will fire actions twice, so move a panel's key actions here and turn off key events on its Companion connection.
+- No database: the config is small and one JSON file is easy to back up and read.
+- Login is optional (Settings). With a password set, every API call and the live socket need the session cookie, and writes from other origins are refused.

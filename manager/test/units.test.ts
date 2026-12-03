@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatKeySpec, parseKeySpec } from '../src/server/keys.js'
+import { formatKeySpec, parseKeySpec } from '../src/shared/keys.js'
 import { parseStatusMessage } from '../src/server/panel/status.js'
 import { decodeDisplayFrame } from '../src/server/panel/display.js'
 import { raceControlIp } from '../src/server/panel/racecontrol.js'

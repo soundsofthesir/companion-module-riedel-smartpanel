@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import WebSocket from 'ws'
 import type { KeyState, PanelConfig, PanelStatus, RaceControlScheme, Trigger } from '../../shared/types.js'
-import { parseKeySpec, subPanelPrefix } from '../keys.js'
+import { parseKeySpec, subPanelPrefix } from '../../shared/keys.js'
 import type { VariableStore } from '../variables.js'
 import type { Logger } from '../log.js'
 import { decodeDisplayFrame } from './display.js'
