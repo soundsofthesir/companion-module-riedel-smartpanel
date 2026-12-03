@@ -123,3 +123,12 @@ describe('mute action migration', () => {
 		expect(data.rules[0].actions[0].options).toEqual({ keys: '1' })
 	})
 })
+
+describe('action clipboard', async () => {
+	const { moveItem } = await import('../src/web/clipboard.js')
+
+	it('moves an item to the given index', () => {
+		expect(moveItem(['a', 'b', 'c', 'd'], 0, 2)).toEqual(['b', 'c', 'a', 'd'])
+		expect(moveItem(['a', 'b', 'c', 'd'], 3, 0)).toEqual(['d', 'a', 'b', 'c'])
+	})
+})

@@ -777,6 +777,19 @@ label.inline,
 .action-tools {
 	display: flex;
 }
+.step.handle {
+	cursor: grab;
+	user-select: none;
+}
+.action.dragging {
+	opacity: 0.4;
+}
+.action.drop-before {
+	box-shadow: 0 -2px 0 var(--select);
+}
+.action.drop-after {
+	box-shadow: 0 2px 0 var(--select);
+}
 .action-options {
 	display: flex;
 	flex-wrap: wrap;
