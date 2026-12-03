@@ -182,6 +182,13 @@ export class PanelConnection extends EventEmitter {
 		this.vars.set(this.config.slug, { identify: on ? 'on' : 'off' })
 	}
 
+	/** Restart the panel. It drops off the network for about a minute and reconnects by itself. */
+	reboot(): string {
+		if (this.statusWs?.readyState !== WebSocket.OPEN) throw new Error(`${this.config.name} is not connected`)
+		this.sendOn(this.statusWs, '/Reboot/RebootDevice', {})
+		return this.config.name
+	}
+
 	// --- Connection -----------------------------------------------------
 
 	private async connect(): Promise<void> {

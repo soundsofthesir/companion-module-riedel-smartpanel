@@ -202,3 +202,32 @@ describe('key grid layout', async () => {
 		expect(keyBanks(range(16))).toEqual([range(8), range(8).map((k) => k + 8)])
 	})
 })
+
+describe('condition rows', async () => {
+	const { readCondition, writeCondition } = await import('../src/shared/condition.js')
+
+	it('round-trips simple expressions', () => {
+		for (const text of [
+			'$(rc1:session) == "Race"',
+			'$(desk1:volume) > 10 && $(custom:armed)',
+			'!$(custom:armed) || $(rc1:session) != $(custom:wanted)',
+		])
+			expect(writeCondition(readCondition(text)!)).toBe(text)
+	})
+
+	it('reads rows and quotes text values', () => {
+		expect(readCondition("$(a:b) == 'x y'")).toEqual({ match: 'all', rows: [{ variable: 'a:b', op: 'eq', value: 'x y' }] })
+		expect(writeCondition({ match: 'any', rows: [{ variable: 'a:b', op: 'ge', value: '3' }, { variable: 'c:d', op: 'eq', value: 'on air' }] })).toBe(
+			'$(a:b) >= 3 || $(c:d) == "on air"',
+		)
+	})
+
+	it('leaves rows without a variable out', () => {
+		expect(writeCondition({ match: 'all', rows: [{ variable: '', op: 'eq', value: '1' }] })).toBe('')
+	})
+
+	it('keeps brackets and mixed && and || as text', () => {
+		expect(readCondition('($(a:b) == 1)')).toBeNull()
+		expect(readCondition('$(a:b) && $(c:d) || $(e:f)')).toBeNull()
+	})
+})

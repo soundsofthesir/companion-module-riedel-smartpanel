@@ -4,7 +4,7 @@ import { TRIGGERS, type PanelConfig, type Rule } from '../../shared/types'
 import { api, errorMessage } from '../api'
 import type { LiveState } from '../live'
 import { subPanelPrefix } from '../model'
-import { VarInput } from '../components/VarInput'
+import { ConditionEditor } from '../components/ConditionEditor'
 import { ActionList } from './ActionList'
 import { useAutosave } from '../autosave'
 
@@ -75,13 +75,12 @@ export function RuleEditor({ live, panel, rule, defaultOpen = false }: RuleEdito
 							/>
 						</div>
 						<div className="field">
-							<label htmlFor={`rc-${rule.id}`}>Only if</label>
-							<VarInput
-								id={`rc-${rule.id}`}
+							<label>Only if</label>
+							<ConditionEditor
 								value={form.condition}
 								variables={variables}
-								placeholder="$(ns:name) == true"
-								onChange={(condition) => setForm({ ...form, condition })}
+								values={live.variables}
+								onChange={(condition) => setForm((f) => ({ ...f, condition }))}
 							/>
 						</div>
 					</div>

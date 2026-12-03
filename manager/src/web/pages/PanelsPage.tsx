@@ -6,6 +6,7 @@ import { PanelForm } from './PanelForm'
 import { ImportDialog } from './ImportDialog'
 import { KeyGrid } from './KeyGrid'
 import { KeyDrawer } from './KeyDrawer'
+import { RebootButton } from '../components/RebootButton'
 
 interface PanelsPageProps {
 	live: LiveState
@@ -87,6 +88,7 @@ export function PanelsPage({ live, selectedId, onSelect }: PanelsPageProps) {
 								</span>
 							)}
 							{v('health') && v('health') !== 'OK' && <span className="chip warn">{v('health')}</span>}
+							<RebootButton panelId={panel.id} connected={status?.link === 'connected'} />
 							<button className="small" onClick={() => setEditing({ mode: 'edit', panel })}>
 								Edit
 							</button>

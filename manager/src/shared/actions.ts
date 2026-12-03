@@ -73,6 +73,7 @@ export const ACTIONS: ActionDef[] = [
 			{ id: 'seconds', label: 'Flash for (s)', kind: 'number', default: 3 },
 		],
 	},
+	{ type: 'reboot', label: 'Reboot panel', options: [panel] },
 	{
 		type: 'set_variable',
 		label: 'Set variable',

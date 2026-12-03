@@ -8,16 +8,17 @@ interface VarInputProps {
 	placeholder?: string
 	id?: string
 	mono?: boolean
+	label?: string
 }
 
-const EVENT_VARS = ['event:key', 'event:sub_panel', 'event:trigger', 'event:steps', 'event:panel']
+export const EVENT_VARS = ['event:key', 'event:sub_panel', 'event:trigger', 'event:steps', 'event:panel']
 const MAX_SUGGESTIONS = 12
 
 /**
  * Text input that suggests variables after `$(`, the way Companion does.
  * Tab or Enter inserts the highlighted one.
  */
-export function VarInput({ value, onChange, variables, placeholder, id, mono = true }: VarInputProps) {
+export function VarInput({ value, onChange, variables, placeholder, id, mono = true, label }: VarInputProps) {
 	const ref = useRef<HTMLInputElement>(null)
 	const [caret, setCaret] = useState(0)
 	const [focused, setFocused] = useState(false)
@@ -63,6 +64,7 @@ export function VarInput({ value, onChange, variables, placeholder, id, mono = t
 			<input
 				ref={ref}
 				id={id}
+				aria-label={label}
 				className={mono ? 'mono' : ''}
 				value={value}
 				placeholder={placeholder}

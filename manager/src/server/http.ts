@@ -126,6 +126,20 @@ export function createHttpServer({ store, manager, vars, log, webRoot }: Deps): 
 		],
 		[
 			'POST',
+			/^\/api\/panels\/([\w-]+)\/reboot$/,
+			async (_req, [id]) => {
+				const conn = manager.connection(id)
+				if (!conn) throw new HttpError(404, 'No such panel')
+				try {
+					log.warn('Config', `Rebooting ${conn.reboot()}`)
+				} catch (err) {
+					throw new HttpError(409, errorText(err))
+				}
+				return { ok: true }
+			},
+		],
+		[
+			'POST',
 			/^\/api\/rules$/,
 			async (req) => {
 				const rule: Rule = { id: randomUUID(), ...parse(ruleInput, await readJson(req)) }

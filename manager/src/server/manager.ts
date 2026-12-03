@@ -252,6 +252,10 @@ export class PanelManager extends EventEmitter {
 				setTimeout(() => conn.identify(false), ms)
 				return
 			}
+			case 'reboot': {
+				this.log.warn(ctx.label, `Rebooting ${target().reboot()}`)
+				return
+			}
 			case 'set_variable': {
 				const name = (await text('name')).trim()
 				if (!/^[A-Za-z0-9_.-]+$/.test(name)) throw new Error(`"${name}" is not a valid variable name`)

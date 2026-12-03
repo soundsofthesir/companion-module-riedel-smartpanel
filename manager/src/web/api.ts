@@ -47,6 +47,7 @@ export const api = {
 	createPanel: (p: PanelInput) => request<PanelConfig>('POST', '/api/panels', p),
 	updatePanel: (id: string, p: PanelInput) => request<PanelConfig>('PUT', `/api/panels/${id}`, p),
 	deletePanel: (id: string) => request('DELETE', `/api/panels/${id}`),
+	rebootPanel: (id: string) => request('POST', `/api/panels/${id}/reboot`),
 	createRule: (r: RuleInput) => request<Rule>('POST', '/api/rules', r),
 	updateRule: (id: string, r: RuleInput) => request<Rule>('PUT', `/api/rules/${id}`, r),
 	deleteRule: (id: string) => request('DELETE', `/api/rules/${id}`),

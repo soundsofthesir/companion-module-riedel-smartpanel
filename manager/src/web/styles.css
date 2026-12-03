@@ -170,6 +170,10 @@ button.danger {
 	color: oklch(15% 0 0);
 	font-weight: 600;
 }
+button.danger:hover:not(:disabled) {
+	background: oklch(70% 0.21 25);
+	border-color: oklch(70% 0.21 25);
+}
 .danger-text,
 button.ghost.danger-text {
 	color: var(--bad);
@@ -785,8 +789,28 @@ label.inline,
 }
 .rule-fields {
 	display: grid;
-	grid-template-columns: 1fr 2fr;
 	gap: 10px;
+}
+
+/* Only if builder */
+.condition {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.condition-match {
+	align-self: flex-start;
+	width: auto;
+}
+.condition-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1.7fr) 8.5em minmax(0, 1fr) auto;
+	gap: 6px;
+	align-items: center;
+}
+.condition-tools {
+	display: flex;
+	gap: 4px;
 }
 .rule-step + .rule-step {
 	margin-top: 12px;

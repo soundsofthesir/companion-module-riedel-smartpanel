@@ -51,6 +51,7 @@ export type ActionType =
 	| 'volume_step'
 	| 'artist_mute'
 	| 'identify'
+	| 'reboot'
 	| 'set_variable'
 	| 'companion_press'
 	| 'companion_set_variable'

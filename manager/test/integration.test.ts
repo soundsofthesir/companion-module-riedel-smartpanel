@@ -202,6 +202,27 @@ describe('panel connection', () => {
 	})
 })
 
+describe('reboot', () => {
+	it('sends a reboot from the panel page and from a rule', async () => {
+		const { data: p } = await api<PanelConfig>('POST', '/api/panels', panelBody())
+		await waitFor(() => panel.liveClients === 1)
+		expect((await api('POST', `/api/panels/${p.id}/reboot`)).status).toBe(200)
+		const { data: rule } = await api<{ id: string }>('POST', '/api/rules', {
+			panelId: p.id, subPanel: 0, key: 1, trigger: 'press', enabled: true, name: '', condition: '',
+			steps: [[{ id: 'a', type: 'reboot', options: { panel: 'self' } }]],
+		})
+		await api('POST', `/api/rules/${rule.id}/run`)
+		await waitFor(() => panel.commands('/Reboot/RebootDevice').length === 2)
+	})
+
+	it('refuses to reboot a panel that is not connected', async () => {
+		const { data: p } = await api<PanelConfig>('POST', '/api/panels', { ...panelBody(), enabled: false })
+		const res = await api<{ error: string }>('POST', `/api/panels/${p.id}/reboot`)
+		expect(res.status).toBe(409)
+		expect(res.data.error).toContain('not connected')
+	})
+})
+
 describe('web API', () => {
 	it('rejects invalid input with a readable message', async () => {
 		const res = await api<{ error: string }>('POST', '/api/panels', { ...panelBody(), slug: 'Has Spaces' })
