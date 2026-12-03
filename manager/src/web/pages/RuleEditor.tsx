@@ -28,7 +28,7 @@ export function RuleEditor({ live, panel, rule, draft, onDone }: RuleEditorProps
 		enabled: true,
 		name: '',
 		condition: '',
-		actions: [{ id: newId(), type: 'key_mute', options: { ...defaultOptions('key_mute'), subPanel: draft!.subPanel } }],
+		actions: [{ id: newId(), type: 'key_toggle_mute', options: { ...defaultOptions('key_toggle_mute'), subPanel: draft!.subPanel } }],
 	}
 	const [form, setForm] = useState<RuleInput>(initial)
 	/** Defaults for a new action, aimed at the attached panel the rule's key is on. */
@@ -177,7 +177,7 @@ export function RuleEditor({ live, panel, rule, draft, onDone }: RuleEditorProps
 						onClick={() =>
 							setForm({
 								...form,
-								actions: [...form.actions, { id: newId(), type: 'key_mute', options: optionsFor('key_mute') }],
+								actions: [...form.actions, { id: newId(), type: 'key_toggle_mute', options: optionsFor('key_toggle_mute') }],
 							})
 						}
 					>

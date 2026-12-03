@@ -68,7 +68,18 @@ export function migrate(parsed: Partial<Data>): Data {
 		const target = p.target as PanelConfig['target'] | { mode: 'raceControl'; position: number }
 		return 'position' in target ? { ...p, target: { mode: 'raceControl' as const, seat: target.position } } : p
 	})
-	return { ...emptyData(), ...parsed, panels, settings }
+	return { ...emptyData(), ...parsed, panels, rules: (parsed.rules ?? []).map(migrateRule), settings }
+}
+
+/** Mute used to be one action with a mode; it is now toggle, mute and unmute actions. */
+function migrateRule(rule: Rule): Rule {
+	const actions = rule.actions.map((a) => {
+		if (a.type !== 'key_mute' || !('mode' in a.options)) return a
+		const { mode, ...options } = a.options
+		const type = mode === 'toggle' ? 'key_toggle_mute' : mode === 'off' ? 'key_unmute' : 'key_mute'
+		return { ...a, type, options } as typeof a
+	})
+	return { ...rule, actions }
 }
 
 function emptyData(): Data {

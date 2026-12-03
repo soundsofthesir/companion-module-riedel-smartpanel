@@ -31,26 +31,9 @@ const subPanel: OptionDef = { id: 'subPanel', label: 'Attached panel', kind: 'su
 const keys: OptionDef = { id: 'keys', label: 'Keys', kind: 'keys', default: '$(event:key)' }
 
 export const ACTIONS: ActionDef[] = [
-	{
-		type: 'key_mute',
-		label: 'Mute keys',
-		options: [
-			panel,
-			subPanel,
-			keys,
-			{
-				id: 'mode',
-				label: 'Set to',
-				kind: 'select',
-				default: 'toggle',
-				choices: [
-					{ id: 'toggle', label: 'Toggle' },
-					{ id: 'on', label: 'Muted' },
-					{ id: 'off', label: 'Unmuted' },
-				],
-			},
-		],
-	},
+	{ type: 'key_toggle_mute', label: 'Toggle mute', options: [panel, subPanel, keys] },
+	{ type: 'key_mute', label: 'Mute keys', options: [panel, subPanel, keys] },
+	{ type: 'key_unmute', label: 'Unmute keys', options: [panel, subPanel, keys] },
 	{
 		type: 'key_press',
 		label: 'Press keys',

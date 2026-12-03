@@ -94,7 +94,7 @@ describe('panel connection', () => {
 			name: 'Mute 6 and 7',
 			condition: '$(event:key) == 5',
 			actions: [
-				{ id: 'a', type: 'key_mute', options: { panel: 'self', subPanel: 0, keys: '6-7', mode: 'toggle' } },
+				{ id: 'a', type: 'key_toggle_mute', options: { panel: 'self', subPanel: 0, keys: '6-7' } },
 				{ id: 'b', type: 'set_variable', options: { name: 'last', value: 'pressed $(event:key)' } },
 			],
 		}
@@ -126,13 +126,28 @@ describe('panel connection', () => {
 			enabled: true,
 			name: '',
 			condition: '',
-			actions: [{ id: 'a', type: 'key_mute', options: { keys: '6-7', mode: 'on' } }],
+			actions: [{ id: 'a', type: 'key_mute', options: { keys: '6-7' } }],
 		})
 		panel.pushLive('/LiveView/LeverStateChanged', { panelId: 0, keyId: 0, leverState: 'Up' })
 		await waitFor(() => panel.commands('/LiveView/SimulateButton').length === 2)
 		// Key 6 is already muted, so only key 7 (keyId 6) is pressed.
 		expect(panel.commands('/LiveView/SimulateButton').map((c) => c.body.keyId)).toEqual([6, 6])
 		expect(rule.trigger).toBe('lever_up')
+	})
+
+	it('unmutes only keys that are muted', async () => {
+		const { data: p } = await api<PanelConfig>('POST', '/api/panels', panelBody())
+		await waitFor(() => panel.liveClients === 1)
+		panel.pushBinary(displayFrame(0, 0, renderDisplay(2, [5], {})))
+		await waitFor(() => vars.get('desk1', 'key_6_muted') === 'true')
+		await api('POST', '/api/rules', {
+			panelId: p.id, subPanel: 0, key: 1, trigger: 'press', enabled: true, name: '', condition: '',
+			actions: [{ id: 'a', type: 'key_unmute', options: { keys: '6-7' } }],
+		})
+		panel.pushLive('/LiveView/ButtonStateChanged', { panelId: 0, keyId: 0, buttonState: 'Pressed' })
+		await waitFor(() => panel.commands('/LiveView/SimulateButton').length === 2)
+		// Only key 6 (keyId 5) is muted, so only it is pressed.
+		expect(panel.commands('/LiveView/SimulateButton').map((c) => c.body.keyId)).toEqual([5, 5])
 	})
 
 	it('ignores events from keys that are not watched', async () => {

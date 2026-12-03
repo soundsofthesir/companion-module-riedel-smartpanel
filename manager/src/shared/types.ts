@@ -44,7 +44,9 @@ export const TRIGGERS: Array<{ id: Trigger; label: string }> = [
 ]
 
 export type ActionType =
+	| 'key_toggle_mute'
 	| 'key_mute'
+	| 'key_unmute'
 	| 'key_press'
 	| 'volume_step'
 	| 'artist_mute'

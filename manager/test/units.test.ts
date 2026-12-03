@@ -113,3 +113,13 @@ describe('key picker spec', async () => {
 		expect(buildSpec({ fired: false, keys: [], extra: [] })).toBe('')
 	})
 })
+
+describe('mute action migration', () => {
+	it('splits the old mute action by its mode', () => {
+		const rule = (mode: string) => ({ id: 'r', panelId: 'p', subPanel: 0, key: 1, trigger: 'press', enabled: true, name: '', condition: '',
+			actions: [{ id: 'a', type: 'key_mute', options: { keys: '1', mode } }] })
+		const data = migrate({ rules: [rule('toggle'), rule('on'), rule('off')] } as never)
+		expect(data.rules.map((r) => r.actions[0].type)).toEqual(['key_toggle_mute', 'key_mute', 'key_unmute'])
+		expect(data.rules[0].actions[0].options).toEqual({ keys: '1' })
+	})
+})

@@ -187,18 +187,19 @@ export class PanelManager extends EventEmitter {
 		const subPanel = Number(o.subPanel ?? 0)
 
 		switch (step.type) {
-			case 'key_mute': {
+			case 'key_toggle_mute':
+				await target().pressKeys(subPanel, parseKeySpec(await text('keys')))
+				return
+			case 'key_mute':
+			case 'key_unmute': {
+				// A press toggles, so only press the keys not already in the wanted state.
 				const conn = target()
-				const keys = parseKeySpec(await text('keys'))
-				const mode = String(o.mode)
-				const toPress =
-					mode === 'toggle'
-						? keys
-						: keys.filter((k) => {
-								const muted = conn.keyState(subPanel, k).muted
-								if (muted === undefined) throw new Error(`mute state of key ${k} is unknown (watch it and read displays)`)
-								return muted !== (mode === 'on')
-							})
+				const wantMuted = step.type === 'key_mute'
+				const toPress = parseKeySpec(await text('keys')).filter((k) => {
+					const muted = conn.keyState(subPanel, k).muted
+					if (muted === undefined) throw new Error(`mute state of key ${k} is unknown (watch it and read displays)`)
+					return muted !== wantMuted
+				})
 				await conn.pressKeys(subPanel, toPress)
 				return
 			}

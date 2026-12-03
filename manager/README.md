@@ -27,7 +27,7 @@ Mute and volume are read from the rendered key displays (the panel API has no fi
 
 ### Actions
 
-Mute keys (toggle, or set muted/unmuted using the read mute state), press keys, turn key volume, toggle mute on any page via Artist (RRCS), identify, set variable, press a Companion button, set a Companion custom variable, HTTP request, wait, write to log.
+Toggle mute, mute keys, unmute keys (mute and unmute only press keys not already in that state, using the read mute state), press keys, turn key volume, toggle mute on any page via Artist (RRCS), identify, set variable, press a Companion button, set a Companion custom variable, HTTP request, wait, write to log.
 
 ## Layout
 
