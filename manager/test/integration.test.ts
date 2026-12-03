@@ -1,0 +1,206 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { AddressInfo } from 'node:net'
+import type { Server } from 'node:http'
+import WebSocket from 'ws'
+import { CompanionClient } from '../src/server/companion.js'
+import { createHttpServer } from '../src/server/http.js'
+import { Logger } from '../src/server/log.js'
+import { PanelManager } from '../src/server/manager.js'
+import { Store } from '../src/server/store.js'
+import { VariableStore } from '../src/server/variables.js'
+import type { LiveMessage, PanelConfig, Rule } from '../src/shared/types.js'
+import { FakePanel, displayFrame, renderDisplay, waitFor } from './fake-panel.js'
+
+let panel: FakePanel
+let dir: string
+let server: Server
+let manager: PanelManager
+let vars: VariableStore
+let base: string
+
+const api = async <T>(method: string, path: string, body?: unknown, cookie = ''): Promise<{ status: number; data: T; cookie: string }> => {
+	const res = await fetch(`${base}${path}`, {
+		method,
+		headers: { 'Content-Type': 'application/json', Cookie: cookie },
+		body: body === undefined ? undefined : JSON.stringify(body),
+	})
+	return { status: res.status, data: (await res.json()) as T, cookie: res.headers.get('set-cookie')?.split(';')[0] ?? '' }
+}
+
+const panelBody = (): Omit<PanelConfig, 'id'> => ({
+	name: 'Desk 1',
+	slug: 'desk1',
+	target: { mode: 'ip', host: '127.0.0.1' },
+	port: panel.port,
+	enabled: true,
+	monitorKeys: true,
+	readDisplays: true,
+	watchedKeys: { '0': '1-8', '1': '1-4' },
+})
+
+beforeEach(async () => {
+	panel = new FakePanel()
+	dir = mkdtempSync(join(tmpdir(), 'pm-'))
+	const store = new Store(join(dir, 'data.json'))
+	const log = new Logger()
+	vars = new VariableStore(10)
+	manager = new PanelManager(store, vars, log, new CompanionClient(() => 'http://127.0.0.1:1'))
+	manager.start()
+	server = createHttpServer({ store, manager, vars, log, webRoot: join(dir, 'web') })
+	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+	base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+})
+
+afterEach(async () => {
+	manager.stop()
+	await new Promise((resolve) => server.close(resolve))
+	await panel.close()
+	rmSync(dir, { recursive: true, force: true })
+})
+
+describe('panel connection', () => {
+	it('connects, publishes variables and finds attached panels', async () => {
+		const { data } = await api<PanelConfig>('POST', '/api/panels', panelBody())
+		await waitFor(() => vars.get('desk1', 'device_name') === 'Fake')
+		await waitFor(() => manager.connection(data.id)?.status.subPanels.join(',') === '0,1')
+		expect(vars.get('desk1', 'link')).toBe('connected')
+		expect(manager.connection(data.id)?.status.keys).toBe('connected')
+		expect(panel.commands('/LiveView/SubscribePanelEvents')).toHaveLength(1)
+	})
+
+	it('reads mute state from display frames, for watched keys only', async () => {
+		await api('POST', '/api/panels', panelBody())
+		await waitFor(() => panel.liveClients === 1)
+		panel.pushBinary(displayFrame(0, 0, renderDisplay(2, [2, 12], { 2: 0.5 })))
+		await waitFor(() => vars.get('desk1', 'key_3_muted') === 'true')
+		expect(vars.get('desk1', 'key_1_muted')).toBe('false')
+		expect(Number(vars.get('desk1', 'key_3_volume'))).toBeGreaterThanOrEqual(48)
+		// Key 13 is muted on the panel but not watched.
+		expect(vars.get('desk1', 'key_13_muted')).toBeUndefined()
+		expect(vars.get('desk1', 'muted_keys')).toBe('3')
+	})
+
+	it('runs a rule when its key fires', async () => {
+		const { data: p } = await api<PanelConfig>('POST', '/api/panels', panelBody())
+		const rule: Omit<Rule, 'id'> = {
+			panelId: p.id,
+			subPanel: 0,
+			key: 5,
+			trigger: 'press',
+			enabled: true,
+			name: 'Mute 6 and 7',
+			condition: '$(event:key) == 5',
+			actions: [
+				{ id: 'a', type: 'key_mute', options: { panel: 'self', subPanel: 0, keys: '6-7', mode: 'toggle' } },
+				{ id: 'b', type: 'set_variable', options: { name: 'last', value: 'pressed $(event:key)' } },
+			],
+		}
+		const created = await api<Rule>('POST', '/api/rules', rule)
+		expect(created.status).toBe(200)
+		await waitFor(() => panel.liveClients === 1)
+		panel.pushLive('/LiveView/ButtonStateChanged', { panelId: 0, keyId: 4, buttonState: 'Pressed' })
+		await waitFor(() => panel.commands('/LiveView/SimulateButton').length === 4)
+		expect(panel.commands('/LiveView/SimulateButton').map((c) => [c.body.keyId, c.body.buttonState])).toEqual([
+			[5, 'Pressed'],
+			[6, 'Pressed'],
+			[5, 'Released'],
+			[6, 'Released'],
+		])
+		await waitFor(() => vars.get('custom', 'last') === 'pressed 5')
+		expect(vars.get('desk1', 'key_5_button')).toBe('Pressed')
+	})
+
+	it('sets mute state only on keys that need it', async () => {
+		const { data: p } = await api<PanelConfig>('POST', '/api/panels', panelBody())
+		await waitFor(() => panel.liveClients === 1)
+		panel.pushBinary(displayFrame(0, 0, renderDisplay(2, [5], {})))
+		await waitFor(() => vars.get('desk1', 'key_6_muted') === 'true')
+		const { data: rule } = await api<Rule>('POST', '/api/rules', {
+			panelId: p.id,
+			subPanel: 0,
+			key: 1,
+			trigger: 'lever_up',
+			enabled: true,
+			name: '',
+			condition: '',
+			actions: [{ id: 'a', type: 'key_mute', options: { keys: '6-7', mode: 'on' } }],
+		})
+		panel.pushLive('/LiveView/LeverStateChanged', { panelId: 0, keyId: 0, leverState: 'Up' })
+		await waitFor(() => panel.commands('/LiveView/SimulateButton').length === 2)
+		// Key 6 is already muted, so only key 7 (keyId 6) is pressed.
+		expect(panel.commands('/LiveView/SimulateButton').map((c) => c.body.keyId)).toEqual([6, 6])
+		expect(rule.trigger).toBe('lever_up')
+	})
+
+	it('ignores events from keys that are not watched', async () => {
+		const { data: p } = await api<PanelConfig>('POST', '/api/panels', panelBody())
+		await api('POST', '/api/rules', {
+			panelId: p.id, subPanel: 0, key: 20, trigger: 'press', enabled: true, name: '', condition: '',
+			actions: [{ id: 'a', type: 'set_variable', options: { name: 'hit', value: 'yes' } }],
+		})
+		await waitFor(() => panel.liveClients === 1)
+		panel.pushLive('/LiveView/ButtonStateChanged', { panelId: 0, keyId: 19, buttonState: 'Pressed' })
+		await new Promise((r) => setTimeout(r, 200))
+		expect(vars.get('custom', 'hit')).toBeUndefined()
+	})
+})
+
+describe('web API', () => {
+	it('rejects invalid input with a readable message', async () => {
+		const res = await api<{ error: string }>('POST', '/api/panels', { ...panelBody(), slug: 'Has Spaces' })
+		expect(res.status).toBe(400)
+		expect(res.data.error).toContain('slug')
+	})
+
+	it('refuses a second panel with the same variable id', async () => {
+		await api('POST', '/api/panels', panelBody())
+		const res = await api<{ error: string }>('POST', '/api/panels', panelBody())
+		expect(res.status).toBe(409)
+	})
+
+	it('requires login once a password is set', async () => {
+		await api('PUT', '/api/settings/password', { password: 'secret' })
+		expect((await api('POST', '/api/panels', panelBody())).status).toBe(401)
+		expect((await api('POST', '/api/login', { password: 'wrong' })).status).toBe(401)
+		const login = await api('POST', '/api/login', { password: 'secret' })
+		expect(login.cookie).toMatch(/^pm_session=/)
+		expect((await api('POST', '/api/panels', panelBody(), login.cookie)).status).toBe(200)
+	})
+
+	it('refuses writes from another site', async () => {
+		const res = await fetch(`${base}/api/panels`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Origin: 'http://evil.example' },
+			body: JSON.stringify(panelBody()),
+		})
+		expect(res.status).toBe(403)
+	})
+
+	it('sends a snapshot and then live variable changes on /live', async () => {
+		const ws = new WebSocket(`${base.replace('http', 'ws')}/live`)
+		const messages: LiveMessage[] = []
+		ws.on('message', (d) => messages.push(JSON.parse(String(d)) as LiveMessage))
+		await waitFor(() => messages.length > 0)
+		expect(messages[0].type).toBe('snapshot')
+		await api('PUT', '/api/custom/hello', { value: 'world' })
+		await waitFor(() => messages.some((m) => m.type === 'variables' && m.changes['custom:hello'] === 'world'))
+		ws.close()
+	})
+
+	it('deleting a panel removes its rules and variables', async () => {
+		const { data: p } = await api<PanelConfig>('POST', '/api/panels', panelBody())
+		await api('POST', '/api/rules', {
+			panelId: p.id, subPanel: 0, key: 1, trigger: 'press', enabled: true, name: '', condition: '', actions: [],
+		})
+		await waitFor(() => vars.get('desk1', 'link') === 'connected')
+		await api('DELETE', `/api/panels/${p.id}`)
+		await waitFor(() => vars.get('desk1', 'link') === undefined)
+		const ws = new WebSocket(`${base.replace('http', 'ws')}/live`)
+		const snap = await new Promise<LiveMessage>((resolve) => ws.once('message', (d) => resolve(JSON.parse(String(d)))))
+		ws.close()
+		expect(snap.type === 'snapshot' && snap.rules).toEqual([])
+	})
+})
