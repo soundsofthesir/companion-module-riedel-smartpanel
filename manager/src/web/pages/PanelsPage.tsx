@@ -103,6 +103,7 @@ export function PanelsPage({ live, selectedId, onSelect }: PanelsPageProps) {
 										subPanel={sp}
 										variables={live.variables}
 										rules={rulesHere}
+										panels={live.panels}
 										selected={selected?.subPanel === sp ? selected.key : null}
 										onSelect={(key) => setSelected({ subPanel: sp, key })}
 									/>

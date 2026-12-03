@@ -170,3 +170,14 @@ describe('key paste', async () => {
 		expect(() => pasteKey(data(), copied(false, [{ panelId: 'z', subPanel: 0, key: 1 }]))).toThrow('No such panel')
 	})
 })
+
+describe('action description', async () => {
+	const { describeAction } = await import('../src/web/model.js')
+	it('names the keys and other panels an action touches', () => {
+		const panels = [{ id: 'p2', name: 'RC2' }] as never
+		expect(describeAction({ id: 'a', type: 'volume_step', options: { panel: 'self', subPanel: 0, keys: '$(event:key),9-12', steps: '1' } }, panels))
+			.toBe('Turn key volume: this key, 9-12')
+		expect(describeAction({ id: 'a', type: 'key_mute', options: { panel: 'p2', subPanel: 0, keys: '4' } }, panels)).toBe('Mute keys: RC2 · 4')
+		expect(describeAction({ id: 'a', type: 'delay', options: { ms: 500 } }, panels)).toBe('Wait: 500 ms')
+	})
+})

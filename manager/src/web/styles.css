@@ -517,7 +517,7 @@ label.inline,
 	padding: 4px 24px 32px;
 }
 .sub-panel {
-	max-width: 1000px;
+	max-width: 1500px;
 	padding: 16px 0 20px;
 }
 .sub-panel + .sub-panel {
@@ -543,13 +543,12 @@ label.inline,
 	border-radius: var(--radius-l);
 	background: var(--sunken);
 	box-shadow: inset 0 0 0 1px var(--line);
-	max-width: 1000px;
 }
 .key {
 	position: relative;
 	display: block;
 	height: auto;
-	aspect-ratio: 1.55;
+	aspect-ratio: 1.2;
 	padding: 0;
 	border: 1px solid var(--line);
 	border-radius: var(--radius);
@@ -601,6 +600,51 @@ label.inline,
 	width: 16px;
 	height: 16px;
 	color: var(--bad);
+}
+.key-hover {
+	position: fixed;
+	z-index: 20;
+	transform: translate(-50%, -100%);
+	width: max-content;
+	max-width: 340px;
+	padding: 8px 10px;
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+	background: var(--raised);
+	box-shadow: 0 8px 24px oklch(0% 0 0 / 0.45);
+	font-size: var(--text-sm);
+	pointer-events: none;
+}
+.key-hover.below {
+	transform: translate(-50%, 0);
+}
+.hover-rule + .hover-rule {
+	margin-top: 8px;
+	padding-top: 8px;
+	border-top: 1px solid var(--line);
+}
+.hover-rule.off {
+	opacity: 0.6;
+}
+.hover-trigger {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-weight: 600;
+}
+.hover-trigger span:not(.chip) {
+	font-weight: 400;
+	color: var(--text-dim);
+}
+.hover-if {
+	margin-top: 2px;
+	color: var(--text-dim);
+	font-size: var(--text-xs);
+}
+.key-hover ol {
+	margin: 4px 0 0;
+	padding-left: 18px;
+	color: var(--text-dim);
 }
 .rule-count {
 	position: absolute;

@@ -1,4 +1,5 @@
-import type { KeyState, LinkState, PanelConfig, PanelStatus } from '../shared/types'
+import type { ActionStep, KeyState, LinkState, PanelConfig, PanelStatus } from '../shared/types'
+import { SELF_PANEL, actionDef } from '../shared/actions'
 
 import { subPanelPrefix } from '../shared/keys'
 
@@ -55,4 +56,28 @@ export function slugFrom(name: string): string {
 		.replace(/[^a-z0-9]+/g, '_')
 		.replace(/^_+|_+$/g, '')
 		.slice(0, 32)
+}
+
+const FIRED_KEY = '$(event:key)'
+
+/** One line per action, e.g. "Turn key volume: this key, 9-12". */
+export function describeAction(step: ActionStep, panels: PanelConfig[]): string {
+	const o = step.options
+	const parts: string[] = []
+	if (typeof o.panel === 'string' && o.panel !== SELF_PANEL)
+		parts.push(panels.find((p) => p.id === o.panel)?.name ?? 'other panel')
+	if (typeof o.keys === 'string')
+		parts.push(
+			o.keys
+				.split(',')
+				.map((k) => (k.trim() === FIRED_KEY ? 'this key' : k.trim()))
+				.filter(Boolean)
+				.join(', '),
+		)
+	if (step.type === 'set_variable' || step.type === 'companion_set_variable') parts.push(`${o.name} = ${o.value}`)
+	if (step.type === 'companion_press') parts.push(`${o.page}/${o.row}/${o.column}`)
+	if (step.type === 'delay') parts.push(`${o.ms} ms`)
+	if (step.type === 'http_request') parts.push(String(o.url))
+	const detail = parts.filter(Boolean).join(' · ')
+	return detail ? `${actionDef(step.type).label}: ${detail}` : actionDef(step.type).label
 }
