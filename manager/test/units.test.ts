@@ -181,3 +181,11 @@ describe('action description', async () => {
 		expect(describeAction({ id: 'a', type: 'delay', options: { ms: 500 } }, panels)).toBe('Wait: 500 ms')
 	})
 })
+
+describe('clipboard expiry', async () => {
+	const { expired, CLIPBOARD_TTL_MS } = await import('../src/web/clipboard.js')
+	it('lets a copy be pasted until the window closes', () => {
+		expect(expired(1000, 1000 + CLIPBOARD_TTL_MS - 1)).toBe(false)
+		expect(expired(1000, 1000 + CLIPBOARD_TTL_MS)).toBe(true)
+	})
+})
