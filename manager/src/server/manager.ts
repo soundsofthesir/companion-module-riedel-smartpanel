@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import type { ActionStep, PanelConfig, PanelStatus, Rule } from '../shared/types.js'
 import { SELF_PANEL, defaultOptions } from '../shared/actions.js'
 import { evaluateCondition, substitute, type Lookup } from './expressions.js'
-import { parseKeySpec } from '../shared/keys.js'
+import { parseKeySpec, subPanelPrefix } from '../shared/keys.js'
 import { PanelConnection, type KeyEvent } from './panel/connection.js'
 import { pressKeyMomentary, TRIGGER_ENCODER_MUTE, describeErrorCode } from './rrcs.js'
 import type { CompanionClient } from './companion.js'
@@ -28,6 +28,8 @@ export class PanelManager extends EventEmitter {
 	private connections = new Map<string, PanelConnection>()
 	private startedAt = Date.now()
 	private clock: NodeJS.Timeout | null = null
+	/** Index of the step each multi-step rule runs next. Starts at step 1 after a restart. */
+	private positions = new Map<string, number>()
 
 	constructor(
 		private readonly store: Store,
@@ -165,7 +167,7 @@ export class PanelManager extends EventEmitter {
 			return
 		}
 		const ctx: RunContext = { rule, event, lookup }
-		for (const step of rule.actions) {
+		for (const step of this.takeStep(rule, panel?.slug)) {
 			try {
 				await this.runAction(step, ctx)
 			} catch (error) {
@@ -173,6 +175,17 @@ export class PanelManager extends EventEmitter {
 				return
 			}
 		}
+	}
+
+	/** The actions for this fire, moving the rule on to its next step (wrapping after the last). */
+	private takeStep(rule: Rule, slug: string | undefined): ActionStep[] {
+		const count = rule.steps.length
+		if (count <= 1) return rule.steps[0] ?? []
+		const index = (this.positions.get(rule.id) ?? 0) % count
+		const next = (index + 1) % count
+		this.positions.set(rule.id, next)
+		if (slug) this.vars.set(slug, { [`${subPanelPrefix(rule.subPanel)}key_${rule.key}_${rule.trigger}_step`]: String(next + 1) })
+		return rule.steps[index]
 	}
 
 	private async runAction(step: ActionStep, ctx: RunContext): Promise<void> {

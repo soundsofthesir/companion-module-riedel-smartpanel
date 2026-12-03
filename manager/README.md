@@ -10,7 +10,7 @@ Live on vsrv-cmp-01: http://10.46.85.11:8090
 - **Seats.** The Seats page is a table of race control seats by session: rename seats and sessions, and set the address of each seat in each session. "Fill from pattern" fills the whole table from subnet, base and step. Saving refuses an address used twice and removing a seat a panel still uses; a panel on a seat whose addresses changed reconnects. Panels can be imported from the Smart Panel connections already in Companion; imported panels start switched off.
 - **Watched keys.** Only watched keys publish variables and fire rules. Toggle a key in its side panel.
 - **Copy and move keys.** The copy and cut icons on a key's side panel put the key on a clipboard; open another key, on any panel, and paste. The target becomes watched and its rules are replaced by the copied ones (`POST /api/keys/paste`, one save). Cut clears the source key after the paste. Steps aimed at the key's own attached panel follow it to the new one.
-- **Rules.** One rule per key and trigger (press, release, lever up/down/centre, dial turn). A rule has an optional condition and a list of actions that run in order. Actions can be copied, cut and pasted between rules (the clipboard is kept in the browser and expires 10 minutes after copying, as does the key clipboard), and reordered by dragging the step number or with the arrows.
+- **Rules.** One rule per key and trigger (press, release, lever up/down/centre, dial turn). A rule has an optional condition and one or more steps, each a list of actions that run in order. With several steps, each fire runs the next step and wraps back to step 1 after the last; the position is kept in memory and starts at step 1 after a restart. Actions can be copied, cut and pasted between rules (the clipboard is kept in the browser and expires 10 minutes after copying, as does the key clipboard), and reordered by dragging the step number or with the arrows.
 - **Variables.** `$(namespace:name)`, the same syntax as Companion. Each panel publishes under its variable id. `custom:` holds user variables, `internal:` has time and counts, and `event:` (key, sub_panel, trigger, steps, panel) is available inside a rule. Any other namespace is read from Companion's HTTP API, so `$(RC1-RD:key_5_muted)` or another module's variables work in conditions too.
 
 ### Panel variables
@@ -23,6 +23,7 @@ Live on vsrv-cmp-01: http://10.46.85.11:8090
 | `panels` | Attached panels, e.g. `0,1` |
 | `key_N_muted`, `key_N_volume`, `key_N_lever`, `key_N_button` | Per watched key. Expansion panels add a prefix: `p1_key_N_muted` |
 | `muted_keys`, `last_key`, `last_trigger`, `last_steps` | Summaries |
+| `key_N_<trigger>_step` | Step the next fire runs, for rules with more than one step, e.g. `key_5_press_step` |
 
 Mute and volume are read from the rendered key displays (the panel API has no field for them), using the same method as the Companion module.
 

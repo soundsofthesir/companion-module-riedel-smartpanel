@@ -38,15 +38,20 @@ export const ruleInput = z.object({
 	enabled: z.boolean(),
 	name: z.string().max(100),
 	condition: z.string().max(1000),
-	actions: z
+	steps: z
 		.array(
-			z.object({
-				id: z.string().min(1).max(64),
-				type: z.enum(actionTypes),
-				options: z.record(z.string(), z.union([z.string().max(2000), z.number(), z.boolean()])),
-			}),
+			z
+				.array(
+					z.object({
+						id: z.string().min(1).max(64),
+						type: z.enum(actionTypes),
+						options: z.record(z.string(), z.union([z.string().max(2000), z.number(), z.boolean()])),
+					}),
+				)
+				.max(50),
 		)
-		.max(50),
+		.min(1, 'A rule needs at least one step')
+		.max(20),
 })
 
 const keyRef = z.object({

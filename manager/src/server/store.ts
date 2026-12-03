@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import type { PanelConfig, RaceControlScheme, Rule, Settings } from '../shared/types.js'
+import type { ActionStep, PanelConfig, RaceControlScheme, Rule, Settings } from '../shared/types.js'
 import { fillFromPattern } from '../shared/seats.js'
 
 export interface Data {
@@ -71,15 +71,21 @@ export function migrate(parsed: Partial<Data>): Data {
 	return { ...emptyData(), ...parsed, panels, rules: (parsed.rules ?? []).map(migrateRule), settings }
 }
 
-/** Mute used to be one action with a mode; it is now toggle, mute and unmute actions. */
-function migrateRule(rule: Rule): Rule {
-	const actions = rule.actions.map((a) => {
-		if (a.type !== 'key_mute' || !('mode' in a.options)) return a
-		const { mode, ...options } = a.options
-		const type = mode === 'toggle' ? 'key_toggle_mute' : mode === 'off' ? 'key_unmute' : 'key_mute'
-		return { ...a, type, options } as typeof a
-	})
-	return { ...rule, actions }
+/**
+ * Older rules had one action list (now a rule with one step), and mute was
+ * one action with a mode (now toggle, mute and unmute actions).
+ */
+function migrateRule(stored: Rule & { actions?: ActionStep[] }): Rule {
+	const { actions, ...rule } = stored
+	const steps = rule.steps ?? [actions ?? []]
+	return { ...rule, steps: steps.map((list) => list.map(migrateMute)) }
+}
+
+function migrateMute(a: ActionStep): ActionStep {
+	if (a.type !== 'key_mute' || !('mode' in a.options)) return a
+	const { mode, ...options } = a.options
+	const type = mode === 'toggle' ? 'key_toggle_mute' : mode === 'off' ? 'key_unmute' : 'key_mute'
+	return { ...a, type, options }
 }
 
 function emptyData(): Data {

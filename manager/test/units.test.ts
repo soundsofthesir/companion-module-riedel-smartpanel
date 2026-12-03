@@ -119,8 +119,8 @@ describe('mute action migration', () => {
 		const rule = (mode: string) => ({ id: 'r', panelId: 'p', subPanel: 0, key: 1, trigger: 'press', enabled: true, name: '', condition: '',
 			actions: [{ id: 'a', type: 'key_mute', options: { keys: '1', mode } }] })
 		const data = migrate({ rules: [rule('toggle'), rule('on'), rule('off')] } as never)
-		expect(data.rules.map((r) => r.actions[0].type)).toEqual(['key_toggle_mute', 'key_mute', 'key_unmute'])
-		expect(data.rules[0].actions[0].options).toEqual({ keys: '1' })
+		expect(data.rules.map((r) => r.steps[0][0].type)).toEqual(['key_toggle_mute', 'key_mute', 'key_unmute'])
+		expect(data.rules[0].steps[0][0].options).toEqual({ keys: '1' })
 	})
 })
 
@@ -139,12 +139,12 @@ describe('key paste', async () => {
 		monitorKeys: true, readDisplays: true, watchedKeys: { '0': '1', '1': '' } })
 	const rule = (key: number, subPanel = 0, trigger = 'press') => ({
 		id: `r${subPanel}-${key}-${trigger}`, panelId: 'a', subPanel, key, trigger, enabled: true, name: '', condition: '',
-		actions: [{ id: 'x', type: 'key_toggle_mute', options: { panel: 'self', subPanel, keys: '$(event:key)' } }],
+		steps: [[{ id: 'x', type: 'key_toggle_mute', options: { panel: 'self', subPanel, keys: '$(event:key)' } }]],
 	})
 	const data = () => ({ version: 1, custom: {}, settings: {}, panels: [panel('a'), panel('b')], rules: [rule(1), rule(2, 0, 'turn')] }) as never
 	const copied = (move: boolean, targets: Array<{ panelId: string; subPanel: number; key: number }>) => ({
 		source: { panelId: 'a', subPanel: 0, key: 1 },
-		rules: [{ trigger: 'press', enabled: true, name: 'n', condition: '', actions: rule(1).actions }],
+		rules: [{ trigger: 'press', enabled: true, name: 'n', condition: '', steps: rule(1).steps }],
 		targets, move,
 	}) as never
 
@@ -153,7 +153,7 @@ describe('key paste', async () => {
 		const on = (sp: number, k: number) => out.rules.filter((r) => r.subPanel === sp && r.key === k)
 		expect(on(0, 1)).toHaveLength(1)
 		expect(on(0, 2).map((r) => r.trigger)).toEqual(['press'])
-		expect(on(1, 3)[0].actions[0].options.subPanel).toBe(1)
+		expect(on(1, 3)[0].steps[0][0].options.subPanel).toBe(1)
 		expect(out.panels[0].watchedKeys).toEqual({ '0': '1-2', '1': '3' })
 		expect(new Set(out.rules.map((r) => r.id)).size).toBe(out.rules.length)
 	})

@@ -24,12 +24,14 @@ function setWatched(panel: PanelConfig, subPanel: number, key: number, on: boole
 
 /** Steps that act on the copied key's own attached panel follow the key to its new one. */
 function retarget(rule: KeyPaste['rules'][number], from: KeyRef, to: KeyRef): KeyPaste['rules'][number] {
-	const actions = rule.actions.map((a) => {
-		const self = a.options.panel === SELF_PANEL || a.options.panel === to.panelId
-		if (!self || a.options.subPanel !== from.subPanel) return { ...a, id: randomUUID() }
-		return { ...a, id: randomUUID(), options: { ...a.options, subPanel: to.subPanel } }
-	})
-	return { ...rule, actions }
+	const steps = rule.steps.map((actions) =>
+		actions.map((a) => {
+			const self = a.options.panel === SELF_PANEL || a.options.panel === to.panelId
+			if (!self || a.options.subPanel !== from.subPanel) return { ...a, id: randomUUID() }
+			return { ...a, id: randomUUID(), options: { ...a.options, subPanel: to.subPanel } }
+		}),
+	)
+	return { ...rule, steps }
 }
 
 /**

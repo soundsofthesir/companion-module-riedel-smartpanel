@@ -13,7 +13,6 @@ interface KeyGridProps {
 	onSelect: (key: number) => void
 }
 
-const COLS = 16
 const triggerLabel = (id: string): string => TRIGGERS.find((t) => t.id === id)?.label ?? id
 
 interface Hover {
@@ -40,7 +39,7 @@ export function KeyGrid({ panel, subPanel, variables, rules, panels, selected, o
 	return (
 		<div className="key-banks">
 			{banks.map((bank, b) => (
-				<div className="key-grid" key={b} style={{ gridTemplateColumns: `repeat(${COLS}, 1fr)` }}>
+				<div className="key-grid" key={b}>
 					{bank.map((key) => {
 						const s = keyStateFrom(variables, panel.slug, subPanel, key)
 						const count = rulesOn(key).length
@@ -99,11 +98,16 @@ export function KeyGrid({ panel, subPanel, variables, rules, panels, selected, o
 								{!rule.enabled && <span className="chip off">Off</span>}
 							</div>
 							{rule.condition && <div className="mono hover-if">if {rule.condition}</div>}
-							<ol>
-								{rule.actions.map((a) => (
-									<li key={a.id}>{describeAction(a, panels)}</li>
-								))}
-							</ol>
+							{rule.steps.map((actions, n) => (
+								<div key={n}>
+									{rule.steps.length > 1 && <div className="hover-step">Step {n + 1}</div>}
+									<ol>
+										{actions.map((a) => (
+											<li key={a.id}>{describeAction(a, panels)}</li>
+										))}
+									</ol>
+								</div>
+							))}
 						</div>
 					))}
 				</div>

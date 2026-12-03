@@ -93,9 +93,11 @@ describe('panel connection', () => {
 			enabled: true,
 			name: 'Mute 6 and 7',
 			condition: '$(event:key) == 5',
-			actions: [
-				{ id: 'a', type: 'key_toggle_mute', options: { panel: 'self', subPanel: 0, keys: '6-7' } },
-				{ id: 'b', type: 'set_variable', options: { name: 'last', value: 'pressed $(event:key)' } },
+			steps: [
+				[
+					{ id: 'a', type: 'key_toggle_mute', options: { panel: 'self', subPanel: 0, keys: '6-7' } },
+					{ id: 'b', type: 'set_variable', options: { name: 'last', value: 'pressed $(event:key)' } },
+				],
 			],
 		}
 		const created = await api<Rule>('POST', '/api/rules', rule)
@@ -126,7 +128,7 @@ describe('panel connection', () => {
 			enabled: true,
 			name: '',
 			condition: '',
-			actions: [{ id: 'a', type: 'key_mute', options: { keys: '6-7' } }],
+			steps: [[{ id: 'a', type: 'key_mute', options: { keys: '6-7' } }]],
 		})
 		panel.pushLive('/LiveView/LeverStateChanged', { panelId: 0, keyId: 0, leverState: 'Up' })
 		await waitFor(() => panel.commands('/LiveView/SimulateButton').length === 2)
@@ -142,7 +144,7 @@ describe('panel connection', () => {
 		await waitFor(() => vars.get('desk1', 'key_6_muted') === 'true')
 		await api('POST', '/api/rules', {
 			panelId: p.id, subPanel: 0, key: 1, trigger: 'press', enabled: true, name: '', condition: '',
-			actions: [{ id: 'a', type: 'key_unmute', options: { keys: '6-7' } }],
+			steps: [[{ id: 'a', type: 'key_unmute', options: { keys: '6-7' } }]],
 		})
 		panel.pushLive('/LiveView/ButtonStateChanged', { panelId: 0, keyId: 0, buttonState: 'Pressed' })
 		await waitFor(() => panel.commands('/LiveView/SimulateButton').length === 2)
@@ -150,11 +152,30 @@ describe('panel connection', () => {
 		expect(panel.commands('/LiveView/SimulateButton').map((c) => c.body.keyId)).toEqual([5, 5])
 	})
 
+	it('runs the next step on each press and wraps after the last', async () => {
+		const { data: p } = await api<PanelConfig>('POST', '/api/panels', panelBody())
+		await waitFor(() => panel.liveClients === 1)
+		const set = (value: string) => [{ id: value, type: 'set_variable', options: { name: 'pos', value } }]
+		await api('POST', '/api/rules', {
+			panelId: p.id, subPanel: 0, key: 2, trigger: 'press', enabled: true, name: '', condition: '',
+			steps: [set('one'), set('two'), set('three')],
+		})
+		const seen: string[] = []
+		for (let i = 0; i < 4; i++) {
+			vars.set('custom', { pos: '' })
+			panel.pushLive('/LiveView/ButtonStateChanged', { panelId: 0, keyId: 1, buttonState: 'Pressed' })
+			await waitFor(() => (vars.get('custom', 'pos') ?? '') !== '')
+			seen.push(vars.get('custom', 'pos')!)
+		}
+		expect(seen).toEqual(['one', 'two', 'three', 'one'])
+		expect(vars.get('desk1', 'key_2_press_step')).toBe('2')
+	})
+
 	it('ignores events from keys that are not watched', async () => {
 		const { data: p } = await api<PanelConfig>('POST', '/api/panels', panelBody())
 		await api('POST', '/api/rules', {
 			panelId: p.id, subPanel: 0, key: 20, trigger: 'press', enabled: true, name: '', condition: '',
-			actions: [{ id: 'a', type: 'set_variable', options: { name: 'hit', value: 'yes' } }],
+			steps: [[{ id: 'a', type: 'set_variable', options: { name: 'hit', value: 'yes' } }]],
 		})
 		await waitFor(() => panel.liveClients === 1)
 		panel.pushLive('/LiveView/ButtonStateChanged', { panelId: 0, keyId: 19, buttonState: 'Pressed' })
@@ -208,7 +229,7 @@ describe('web API', () => {
 	it('deleting a panel removes its rules and variables', async () => {
 		const { data: p } = await api<PanelConfig>('POST', '/api/panels', panelBody())
 		await api('POST', '/api/rules', {
-			panelId: p.id, subPanel: 0, key: 1, trigger: 'press', enabled: true, name: '', condition: '', actions: [],
+			panelId: p.id, subPanel: 0, key: 1, trigger: 'press', enabled: true, name: '', condition: '', steps: [[]],
 		})
 		await waitFor(() => vars.get('desk1', 'link') === 'connected')
 		await api('DELETE', `/api/panels/${p.id}`)

@@ -78,7 +78,8 @@ export interface Rule {
 	name: string
 	/** Optional expression, e.g. `$(rc1:key_3_muted) == true`. Empty runs always. */
 	condition: string
-	actions: ActionStep[]
+	/** Each fire runs the next step's actions, then wraps back to the first. One step runs every time. */
+	steps: ActionStep[][]
 }
 
 /** One key: panel, attached panel (0 is the master) and key number. */

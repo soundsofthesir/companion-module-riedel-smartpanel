@@ -84,7 +84,7 @@ export function KeyDrawer({ live, panel, subPanel, keyNumber, onClose }: KeyDraw
 				enabled: true,
 				name: '',
 				condition: '',
-				actions: [{ id: newId(), type: 'key_toggle_mute', options: { ...defaultOptions('key_toggle_mute'), subPanel } }],
+				steps: [[{ id: newId(), type: 'key_toggle_mute', options: { ...defaultOptions('key_toggle_mute'), subPanel } }]],
 			})
 			setAdded(rule.id)
 		} catch (err) {
