@@ -3,8 +3,9 @@ import { ACTIONS, SELF_PANEL, actionDef, defaultOptions, type OptionDef } from '
 import { TRIGGERS, type ActionStep, type ActionType, type OptionValue, type PanelConfig, type Rule } from '../../shared/types'
 import { api, errorMessage, type RuleInput } from '../api'
 import type { LiveState } from '../live'
-import { newId, subPanelLabel } from '../model'
+import { keyCount, newId, subPanelLabel } from '../model'
 import { VarInput } from '../components/VarInput'
+import { KeyPicker } from '../components/KeyPicker'
 import type { RuleDraft } from './KeyDrawer'
 
 interface RuleEditorProps {
@@ -27,9 +28,14 @@ export function RuleEditor({ live, panel, rule, draft, onDone }: RuleEditorProps
 		enabled: true,
 		name: '',
 		condition: '',
-		actions: [{ id: newId(), type: 'key_mute', options: defaultOptions('key_mute') }],
+		actions: [{ id: newId(), type: 'key_mute', options: { ...defaultOptions('key_mute'), subPanel: draft!.subPanel } }],
 	}
 	const [form, setForm] = useState<RuleInput>(initial)
+	/** Defaults for a new action, aimed at the attached panel the rule's key is on. */
+	const optionsFor = (type: ActionType): Record<string, OptionValue> => {
+		const options = defaultOptions(type)
+		return 'subPanel' in options ? { ...options, subPanel: form.subPanel } : options
+	}
 	const [open, setOpen] = useState(!rule)
 	const [error, setError] = useState('')
 	const [busy, setBusy] = useState(false)
@@ -113,7 +119,7 @@ export function RuleEditor({ live, panel, rule, draft, onDone }: RuleEditorProps
 										value={step.type}
 										onChange={(e) => {
 											const type = e.target.value as ActionType
-											setAction(step.id, { ...step, type, options: defaultOptions(type) })
+											setAction(step.id, { ...step, type, options: optionsFor(type) })
 										}}
 									>
 										{ACTIONS.map((a) => (
@@ -158,6 +164,7 @@ export function RuleEditor({ live, panel, rule, draft, onDone }: RuleEditorProps
 											live={live}
 											panel={panel}
 											variables={variables}
+											keyCount={keyCount(Number(step.options.subPanel ?? 0))}
 											onChange={(v) => setAction(step.id, { ...step, options: { ...step.options, [opt.id]: v } })}
 										/>
 									))}
@@ -170,7 +177,7 @@ export function RuleEditor({ live, panel, rule, draft, onDone }: RuleEditorProps
 						onClick={() =>
 							setForm({
 								...form,
-								actions: [...form.actions, { id: newId(), type: 'key_mute', options: defaultOptions('key_mute') }],
+								actions: [...form.actions, { id: newId(), type: 'key_mute', options: optionsFor('key_mute') }],
 							})
 						}
 					>
@@ -224,10 +231,11 @@ interface OptionFieldProps {
 	live: LiveState
 	panel: PanelConfig
 	variables: string[]
+	keyCount: number
 	onChange: (value: OptionValue) => void
 }
 
-function OptionField({ opt, value, live, panel, variables, onChange }: OptionFieldProps) {
+function OptionField({ opt, value, live, panel, variables, keyCount, onChange }: OptionFieldProps) {
 	const id = useId()
 	let input
 	switch (opt.kind) {
@@ -272,19 +280,14 @@ function OptionField({ opt, value, live, panel, variables, onChange }: OptionFie
 				<input id={id} className="mono" type="number" value={Number(value)} onChange={(e) => onChange(Number(e.target.value))} />
 			)
 			break
+		case 'keys':
+			input = <KeyPicker id={id} value={String(value)} keyCount={keyCount} variables={variables} onChange={onChange} />
+			break
 		default:
-			input = (
-				<VarInput
-					id={id}
-					value={String(value)}
-					variables={variables}
-					placeholder={opt.kind === 'keys' ? '1-4,7' : undefined}
-					onChange={onChange}
-				/>
-			)
+			input = <VarInput id={id} value={String(value)} variables={variables} onChange={onChange} />
 	}
 	return (
-		<div className={`field ${opt.kind === 'text' ? 'grow' : ''}`}>
+		<div className={`field ${opt.kind === 'text' || opt.kind === 'keys' ? 'grow' : ''}`}>
 			<label htmlFor={id}>{opt.label}</label>
 			{input}
 		</div>

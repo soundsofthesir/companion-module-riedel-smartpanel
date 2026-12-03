@@ -100,3 +100,16 @@ describe('display decoding', () => {
 		expect(decodeDisplayFrame(Buffer.from([0, 0, 0]))).toBeUndefined()
 	})
 })
+
+describe('key picker spec', async () => {
+	const { parseSpec, buildSpec } = await import('../src/web/components/KeyPicker.js')
+
+	it('splits the fired key, picked keys and other variables', () => {
+		expect(parseSpec('$(event:key), 3-5, 1, $(custom:extra)')).toEqual({ fired: true, keys: [1, 3, 4, 5], extra: ['$(custom:extra)'] })
+	})
+
+	it('writes the shortest spec back', () => {
+		expect(buildSpec({ fired: true, keys: [9, 10, 11, 16], extra: [] })).toBe('$(event:key),9-11,16')
+		expect(buildSpec({ fired: false, keys: [], extra: [] })).toBe('')
+	})
+})

@@ -800,6 +800,38 @@ label.inline,
 	width: auto;
 }
 
+/* Key picker */
+.key-picker {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.key-picker button {
+	height: 26px;
+	padding: 0;
+	justify-content: center;
+	font-family: var(--font-mono);
+	font-size: var(--text-sm);
+	color: var(--text-dim);
+	background: var(--sunken);
+	border-color: var(--line);
+}
+.key-picker button.on {
+	background: oklch(78% 0.12 220 / 0.18);
+	border-color: var(--select);
+	color: var(--select);
+	font-weight: 600;
+}
+.key-picker .fired {
+	align-self: flex-start;
+	padding: 0 10px;
+	font-family: var(--font-ui);
+}
+.picker-grid {
+	display: grid;
+	gap: 4px;
+}
+
 /* Variable autocomplete */
 .var-input {
 	position: relative;
