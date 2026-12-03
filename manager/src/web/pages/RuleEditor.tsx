@@ -3,7 +3,8 @@ import { actionDef } from '../../shared/actions'
 import { TRIGGERS, type PanelConfig, type Rule } from '../../shared/types'
 import { api, errorMessage } from '../api'
 import type { LiveState } from '../live'
-import { subPanelPrefix } from '../model'
+import { subPanelLabel, subPanelPrefix } from '../model'
+import { keysOn } from '../../shared/keys'
 import { ConditionEditor } from '../components/ConditionEditor'
 import { ActionList } from './ActionList'
 import { useAutosave } from '../autosave'
@@ -28,6 +29,19 @@ export function RuleEditor({ live, panel, rule, defaultOpen = false }: RuleEdito
 	const [error, setError] = useState('')
 	const [busy, setBusy] = useState(false)
 	const variables = useMemo(() => Object.keys(live.variables).sort(), [live.variables])
+	const keyTargets = useMemo(
+		() =>
+			// This panel first, named by its parts alone; other panels by name.
+			[panel, ...live.panels.filter((p) => p.id !== panel.id)].flatMap((p) =>
+				(live.status[p.id]?.subPanels ?? [0]).map((sub) => ({
+					slug: p.slug,
+					subPanel: sub,
+					label: p.id === panel.id ? subPanelLabel(sub) : sub === 0 ? p.name : `${p.name} ${subPanelLabel(sub)}`,
+					keys: keysOn(sub),
+				})),
+			),
+		[panel, live.panels, live.status],
+	)
 	const autosave = useAutosave(form, rule, ({ id, ...input }: Rule) => api.updateRule(id, input))
 
 	// Take changes made elsewhere (another browser, a key paste) unless edits here are waiting.
@@ -80,6 +94,8 @@ export function RuleEditor({ live, panel, rule, defaultOpen = false }: RuleEdito
 								value={form.condition}
 								variables={variables}
 								values={live.variables}
+								keyTargets={keyTargets}
+								defaultKey={{ panel: panel.slug, subPanel: form.subPanel, key: 1 }}
 								onChange={(condition) => setForm((f) => ({ ...f, condition }))}
 							/>
 						</div>

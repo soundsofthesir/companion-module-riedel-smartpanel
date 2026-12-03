@@ -12,7 +12,7 @@ import type { Logger } from './log.js'
 import type { Store } from './store.js'
 import type { VariableStore } from './variables.js'
 import { customInput, customName, keyPasteInput, panelInput, ruleInput, seatsInput, settingsInput } from './validation.js'
-import { pasteKey } from './key-paste.js'
+import { pasteKey, watchConditionKeys } from './key-paste.js'
 import { duplicateIps } from '../shared/seats.js'
 
 const MAX_BODY = 256 * 1024
@@ -144,7 +144,8 @@ export function createHttpServer({ store, manager, vars, log, webRoot }: Deps): 
 			async (req) => {
 				const rule: Rule = { id: randomUUID(), ...parse(ruleInput, await readJson(req)) }
 				if (!store.get().panels.some((p) => p.id === rule.panelId)) throw new HttpError(400, 'No such panel')
-				store.update((d) => ({ ...d, rules: [...d.rules, rule] }))
+				store.update((d) => watchConditionKeys({ ...d, rules: [...d.rules, rule] }, rule.condition))
+				manager.syncPanels()
 				broadcastConfig()
 				return rule
 			},
@@ -155,7 +156,8 @@ export function createHttpServer({ store, manager, vars, log, webRoot }: Deps): 
 			async (req, [id]) => {
 				const rule: Rule = { id, ...parse(ruleInput, await readJson(req)) }
 				if (!store.get().rules.some((r) => r.id === id)) throw new HttpError(404, 'No such rule')
-				store.update((d) => ({ ...d, rules: d.rules.map((r) => (r.id === id ? rule : r)) }))
+				store.update((d) => watchConditionKeys({ ...d, rules: d.rules.map((r) => (r.id === id ? rule : r)) }, rule.condition))
+				manager.syncPanels()
 				broadcastConfig()
 				return rule
 			},

@@ -117,6 +117,24 @@ describe('panel connection', () => {
 		expect(vars.get('desk1', 'key_5_button')).toBe('Pressed')
 	})
 
+	it('runs only while the lever in its condition is down, and watches that lever', async () => {
+		const { data: p } = await api<PanelConfig>('POST', '/api/panels', panelBody())
+		await api('POST', '/api/rules', {
+			panelId: p.id, subPanel: 0, key: 2, trigger: 'press', enabled: true, name: '',
+			condition: '$(desk1:p1_key_9_lever) == "Down"',
+			steps: [[{ id: 'a', type: 'set_variable', options: { name: 'hit', value: '$(event:key)' } }]],
+		})
+		expect(manager.connection(p.id)?.isWatched(1, 9)).toBe(true)
+		await waitFor(() => panel.liveClients === 1)
+		panel.pushLive('/LiveView/ButtonStateChanged', { panelId: 0, keyId: 1, buttonState: 'Pressed' })
+		await new Promise((r) => setTimeout(r, 200))
+		expect(vars.get('custom', 'hit')).toBeUndefined()
+		panel.pushLive('/LiveView/LeverStateChanged', { panelId: 1, keyId: 8, leverState: 'Down' })
+		await waitFor(() => vars.get('desk1', 'p1_key_9_lever') === 'Down')
+		panel.pushLive('/LiveView/ButtonStateChanged', { panelId: 0, keyId: 1, buttonState: 'Pressed' })
+		await waitFor(() => vars.get('custom', 'hit') === '2')
+	})
+
 	it('sets mute state only on keys that need it', async () => {
 		const { data: p } = await api<PanelConfig>('POST', '/api/panels', panelBody())
 		await waitFor(() => panel.liveClients === 1)

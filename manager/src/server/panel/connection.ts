@@ -361,7 +361,9 @@ export class PanelConnection extends EventEmitter {
 			case '/LiveView/LeverStateChanged': {
 				const state = String(body.leverState ?? '')
 				const trigger: Trigger = state === 'Up' ? 'lever_up' : state === 'Down' ? 'lever_down' : 'lever_centre'
-				this.onKeyChange(subPanel, keyId + 1, { lever: state }, trigger, 0)
+				// Conditions compare against Up, Down or Centre, whatever the panel calls the middle.
+				const lever = trigger === 'lever_up' ? 'Up' : trigger === 'lever_down' ? 'Down' : 'Centre'
+				this.onKeyChange(subPanel, keyId + 1, { lever }, trigger, 0)
 				break
 			}
 			case '/LiveView/LeverKeyRotaryTurned': {

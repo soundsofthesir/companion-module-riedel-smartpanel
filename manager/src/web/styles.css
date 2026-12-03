@@ -808,6 +808,9 @@ label.inline,
 	gap: 6px;
 	align-items: center;
 }
+.condition-row.key-row {
+	grid-template-columns: minmax(0, 1.2fr) 6.5em minmax(0, 1fr) auto;
+}
 .condition-tools {
 	display: flex;
 	gap: 4px;

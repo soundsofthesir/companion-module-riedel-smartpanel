@@ -216,14 +216,24 @@ describe('condition rows', async () => {
 	})
 
 	it('reads rows and quotes text values', () => {
-		expect(readCondition("$(a:b) == 'x y'")).toEqual({ match: 'all', rows: [{ variable: 'a:b', op: 'eq', value: 'x y' }] })
-		expect(writeCondition({ match: 'any', rows: [{ variable: 'a:b', op: 'ge', value: '3' }, { variable: 'c:d', op: 'eq', value: 'on air' }] })).toBe(
+		expect(readCondition("$(a:b) == 'x y'")).toEqual({ match: 'all', rows: [{ kind: 'variable', variable: 'a:b', op: 'eq', value: 'x y' }] })
+		expect(writeCondition({ match: 'any', rows: [{ kind: 'variable', variable: 'a:b', op: 'ge', value: '3' }, { kind: 'variable', variable: 'c:d', op: 'eq', value: 'on air' }] })).toBe(
 			'$(a:b) >= 3 || $(c:d) == "on air"',
 		)
 	})
 
 	it('leaves rows without a variable out', () => {
-		expect(writeCondition({ match: 'all', rows: [{ variable: '', op: 'eq', value: '1' }] })).toBe('')
+		expect(writeCondition({ match: 'all', rows: [{ kind: 'variable', variable: '', op: 'eq', value: '1' }] })).toBe('')
+	})
+
+	it('reads and writes key and lever rows', () => {
+		const text = '$(f1:p1_key_5_lever) == "Down" || $(f1:key_2_button) != "Pressed"'
+		const model = readCondition(text)!
+		expect(model.rows).toEqual([
+			{ kind: 'key', panel: 'f1', subPanel: 1, key: 5, state: 'down' },
+			{ kind: 'key', panel: 'f1', subPanel: 0, key: 2, state: 'not_held' },
+		])
+		expect(writeCondition(model)).toBe(text)
 	})
 
 	it('keeps brackets and mixed && and || as text', () => {
