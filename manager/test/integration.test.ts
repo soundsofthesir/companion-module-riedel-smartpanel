@@ -21,13 +21,22 @@ let manager: PanelManager
 let vars: VariableStore
 let base: string
 
-const api = async <T>(method: string, path: string, body?: unknown, cookie = ''): Promise<{ status: number; data: T; cookie: string }> => {
+const api = async <T>(
+	method: string,
+	path: string,
+	body?: unknown,
+	cookie = '',
+): Promise<{ status: number; data: T; cookie: string }> => {
 	const res = await fetch(`${base}${path}`, {
 		method,
 		headers: { 'Content-Type': 'application/json', Cookie: cookie },
 		body: body === undefined ? undefined : JSON.stringify(body),
 	})
-	return { status: res.status, data: (await res.json()) as T, cookie: res.headers.get('set-cookie')?.split(';')[0] ?? '' }
+	return {
+		status: res.status,
+		data: (await res.json()) as T,
+		cookie: res.headers.get('set-cookie')?.split(';')[0] ?? '',
+	}
 }
 
 const panelBody = (): Omit<PanelConfig, 'id'> => ({
@@ -120,7 +129,12 @@ describe('panel connection', () => {
 	it('runs only while the lever in its condition is down, and watches that lever', async () => {
 		const { data: p } = await api<PanelConfig>('POST', '/api/panels', panelBody())
 		await api('POST', '/api/rules', {
-			panelId: p.id, subPanel: 0, key: 2, trigger: 'press', enabled: true, name: '',
+			panelId: p.id,
+			subPanel: 0,
+			key: 2,
+			trigger: 'press',
+			enabled: true,
+			name: '',
 			condition: '$(desk1:p1_key_9_lever) == "Down"',
 			steps: [[{ id: 'a', type: 'set_variable', options: { name: 'hit', value: '$(event:key)' } }]],
 		})
@@ -163,7 +177,13 @@ describe('panel connection', () => {
 		panel.pushBinary(displayFrame(0, 0, renderDisplay(2, [5], {})))
 		await waitFor(() => vars.get('desk1', 'key_6_muted') === 'true')
 		await api('POST', '/api/rules', {
-			panelId: p.id, subPanel: 0, key: 1, trigger: 'press', enabled: true, name: '', condition: '',
+			panelId: p.id,
+			subPanel: 0,
+			key: 1,
+			trigger: 'press',
+			enabled: true,
+			name: '',
+			condition: '',
 			steps: [[{ id: 'a', type: 'key_unmute', options: { keys: '6-7' } }]],
 		})
 		panel.pushLive('/LiveView/ButtonStateChanged', { panelId: 0, keyId: 0, buttonState: 'Pressed' })
@@ -179,7 +199,13 @@ describe('panel connection', () => {
 		panel.pushBinary(displayFrame(0, 0, renderDisplay(2, [], {})))
 		await waitFor(() => vars.get('desk1', 'key_6_muted') === 'false')
 		await api('POST', '/api/rules', {
-			panelId: p.id, subPanel: 0, key: 1, trigger: 'press', enabled: true, name: '', condition: '',
+			panelId: p.id,
+			subPanel: 0,
+			key: 1,
+			trigger: 'press',
+			enabled: true,
+			name: '',
+			condition: '',
 			steps: [[{ id: 'a', type: 'key_mute', options: { keys: '6,20' } }]],
 		})
 		panel.pushLive('/LiveView/ButtonStateChanged', { panelId: 0, keyId: 0, buttonState: 'Pressed' })
@@ -193,7 +219,13 @@ describe('panel connection', () => {
 		await waitFor(() => panel.liveClients === 1)
 		const set = (value: string) => [{ id: value, type: 'set_variable', options: { name: 'pos', value } }]
 		await api('POST', '/api/rules', {
-			panelId: p.id, subPanel: 0, key: 2, trigger: 'press', enabled: true, name: '', condition: '',
+			panelId: p.id,
+			subPanel: 0,
+			key: 2,
+			trigger: 'press',
+			enabled: true,
+			name: '',
+			condition: '',
 			steps: [set('one'), set('two'), set('three')],
 		})
 		const seen: string[] = []
@@ -210,7 +242,13 @@ describe('panel connection', () => {
 	it('ignores events from keys that are not watched', async () => {
 		const { data: p } = await api<PanelConfig>('POST', '/api/panels', panelBody())
 		await api('POST', '/api/rules', {
-			panelId: p.id, subPanel: 0, key: 20, trigger: 'press', enabled: true, name: '', condition: '',
+			panelId: p.id,
+			subPanel: 0,
+			key: 20,
+			trigger: 'press',
+			enabled: true,
+			name: '',
+			condition: '',
 			steps: [[{ id: 'a', type: 'set_variable', options: { name: 'hit', value: 'yes' } }]],
 		})
 		await waitFor(() => panel.liveClients === 1)
@@ -226,7 +264,13 @@ describe('reboot', () => {
 		await waitFor(() => panel.liveClients === 1)
 		expect((await api('POST', `/api/panels/${p.id}/reboot`)).status).toBe(200)
 		const { data: rule } = await api<{ id: string }>('POST', '/api/rules', {
-			panelId: p.id, subPanel: 0, key: 1, trigger: 'press', enabled: true, name: '', condition: '',
+			panelId: p.id,
+			subPanel: 0,
+			key: 1,
+			trigger: 'press',
+			enabled: true,
+			name: '',
+			condition: '',
 			steps: [[{ id: 'a', type: 'reboot', options: { panel: 'self' } }]],
 		})
 		await api('POST', `/api/rules/${rule.id}/run`)
@@ -238,6 +282,79 @@ describe('reboot', () => {
 		const res = await api<{ error: string }>('POST', `/api/panels/${p.id}/reboot`)
 		expect(res.status).toBe(409)
 		expect(res.data.error).toContain('not connected')
+	})
+})
+
+describe('network actions', () => {
+	const runRule = async (steps: Rule['steps']): Promise<void> => {
+		const { data: p } = await api<PanelConfig>('POST', '/api/panels', panelBody())
+		await waitFor(() => vars.get('desk1', 'link') === 'connected')
+		const { data: rule } = await api<{ id: string }>('POST', '/api/rules', {
+			panelId: p.id,
+			subPanel: 0,
+			key: 1,
+			trigger: 'press',
+			enabled: true,
+			name: '',
+			condition: '',
+			steps,
+		})
+		await api('POST', `/api/rules/${rule.id}/run`)
+	}
+
+	it('changes one interface address and keeps the rest of the settings', async () => {
+		await runRule([
+			[
+				{
+					id: 'a',
+					type: 'network_address',
+					options: {
+						panel: 'self',
+						interface: 'Media1',
+						mode: 'static',
+						ip: '10.0.0.9',
+						mask: '255.255.0.0',
+						gateway: '',
+					},
+				},
+			],
+		])
+		await waitFor(() => panel.commands('/NetworkSettings/UpdateNetworkSettings').length === 1)
+		const sent = panel.commands('/NetworkSettings/UpdateNetworkSettings')[0].body.networkSettings as {
+			hostName: string
+			networkInterfaceSettings: Array<{
+				interfaceId: string
+				dhcpActive: boolean
+				ipv4Settings: Record<string, unknown>
+			}>
+		}
+		expect(sent.hostName).toBe('fake')
+		expect(sent.networkInterfaceSettings[0].dhcpActive).toBe(true)
+		expect(sent.networkInterfaceSettings[1].ipv4Settings).toEqual({
+			ipAddress: '10.0.0.9',
+			prefixLength: 16,
+			networkMaskConverted: '255.255.0.0',
+			defaultGateway: '10.0.0.1',
+		})
+	})
+
+	it('moves a media interface and sends every port back', async () => {
+		await runRule([[{ id: 'a', type: 'network_port', options: { panel: 'self', interface: 'Media2', port: 'ETH4' } }]])
+		await waitFor(() => panel.commands('/MediaPortAssignment/UpdateMediaPortAssignment').length === 1)
+		expect(panel.commands('/MediaPortAssignment/UpdateMediaPortAssignment')[0].body.mediaPortAssignment).toEqual({
+			media1ExternalPort: 'ETH1',
+			media1Speed: 'Auto',
+			media2ExternalPort: 'ETH4',
+			media2Speed: 'Auto',
+		})
+	})
+
+	it('logs an interface the panel does not have and sends nothing', async () => {
+		await runRule([
+			[{ id: 'a', type: 'network_address', options: { panel: 'self', interface: 'Media2', mode: 'dhcp' } }],
+		])
+		await waitFor(() => log.recent().some((e) => e.message.includes('panel has no Media2; it has Config1, Media1')))
+		expect(panel.commands('/NetworkSettings/UpdateNetworkSettings')).toHaveLength(0)
 	})
 })
 
@@ -286,7 +403,14 @@ describe('web API', () => {
 	it('deleting a panel removes its rules and variables', async () => {
 		const { data: p } = await api<PanelConfig>('POST', '/api/panels', panelBody())
 		await api('POST', '/api/rules', {
-			panelId: p.id, subPanel: 0, key: 1, trigger: 'press', enabled: true, name: '', condition: '', steps: [[]],
+			panelId: p.id,
+			subPanel: 0,
+			key: 1,
+			trigger: 'press',
+			enabled: true,
+			name: '',
+			condition: '',
+			steps: [[]],
 		})
 		await waitFor(() => vars.get('desk1', 'link') === 'connected')
 		await api('DELETE', `/api/panels/${p.id}`)
@@ -299,9 +423,15 @@ describe('web API', () => {
 })
 
 describe('seats', () => {
-	const seatPanel = (seat: number): Omit<PanelConfig, 'id'> => ({ ...panelBody(), target: { mode: 'raceControl', seat } })
+	const seatPanel = (seat: number): Omit<PanelConfig, 'id'> => ({
+		...panelBody(),
+		target: { mode: 'raceControl', seat },
+	})
 	const scheme = (ip: string) => ({
-		sessions: [{ id: 1, label: 'F1' }, { id: 2, label: 'F2' }],
+		sessions: [
+			{ id: 1, label: 'F1' },
+			{ id: 2, label: 'F2' },
+		],
 		seats: [{ id: 1, label: 'Race Director', ips: { '1': '127.0.0.9', '2': ip } }],
 		pattern: { subnet: '127.0.0', base: 0, stride: 10 },
 	})

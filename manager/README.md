@@ -31,7 +31,18 @@ Mute and volume are read from the rendered key displays (the panel API has no fi
 
 ### Actions
 
-Toggle mute, mute keys, unmute keys (mute and unmute only press keys not already in that state, using the read mute state), press keys, turn key volume, toggle mute on any page via Artist (RRCS), identify, set variable, press a Companion button, set a Companion custom variable, HTTP request, wait, write to log.
+The action picker groups them:
+
+| Group | Actions |
+| --- | --- |
+| Keys | Toggle mute, mute keys, unmute keys (only press keys not already in that state, using the read mute state), press keys, turn key volume, toggle mute on any page via Artist (RRCS) |
+| Panel | Identify, reboot |
+| Network | Set IP address (static or DHCP, per interface; blank fields keep the panel's value), assign a media interface to ETH1-4 |
+| Variables | Set variable |
+| Companion | Press a Companion button, set a Companion custom variable |
+| Other | HTTP request, wait, write to log |
+
+Network actions read the panel's current settings, change one interface and send the whole block back, as the panel's own page does; the panel's `result` is checked. Changing the address the manager reaches the panel on drops the link, which counts as done; a panel added by IP then needs its address edited. The group of each action is `group` in `src/shared/actions.ts`, and the order of groups is `ACTION_GROUPS`.
 
 ## Layout
 

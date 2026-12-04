@@ -39,7 +39,6 @@ export function displayFrame(subPanel: number, displayId: number, image: Buffer)
 	return Buffer.concat([header, mime, image])
 }
 
-
 interface Sent {
 	path: string
 	topic: string
@@ -55,6 +54,37 @@ export class FakePanel {
 	private server: WebSocketServer
 	private live = new Set<WebSocket>()
 	private onLive: Array<() => void> = []
+	/** Reply bodies by request topic, sent back as `<topic>Response`. */
+	readonly replies: Record<string, Record<string, unknown>> = {
+		'/NetworkSettings/FetchNetworkSettings': {
+			networkSettings: {
+				hostName: 'fake',
+				networkInterfaceSettings: [
+					{ interfaceId: 'Config1', dhcpActive: true, ipv4Settings: { ipAddress: '', prefixLength: 0 } },
+					{
+						interfaceId: 'Media1',
+						dhcpActive: false,
+						ipv4Settings: {
+							ipAddress: '10.0.0.5',
+							prefixLength: 24,
+							networkMaskConverted: '255.255.255.0',
+							defaultGateway: '10.0.0.1',
+						},
+					},
+				],
+			},
+		},
+		'/NetworkSettings/UpdateNetworkSettings': { result: 'Ok' },
+		'/MediaPortAssignment/FetchMediaPortAssignment': {
+			mediaPortAssignment: {
+				media1ExternalPort: 'ETH1',
+				media1Speed: 'Auto',
+				media2ExternalPort: 'ETH2',
+				media2Speed: 'Auto',
+			},
+		},
+		'/MediaPortAssignment/UpdateMediaPortAssignment': { result: 'Ok' },
+	}
 
 	constructor(port = 0) {
 		this.server = new WebSocketServer({ port, host: '127.0.0.1' })
@@ -70,8 +100,15 @@ export class FakePanel {
 				this.received.push({ path, ...msg })
 				if (msg.topic === '/DeviceInfo/FetchDeviceInfo')
 					ws.send(JSON.stringify({ topic: '/DeviceInfo/FetchDeviceInfoResponse', body: { deviceName: 'Fake' } }))
+				const reply = this.replies[msg.topic]
+				if (reply) ws.send(JSON.stringify({ topic: `${msg.topic}Response`, body: reply }))
 				if (msg.topic === '/LiveView/FetchPanelInfo')
-					ws.send(JSON.stringify({ topic: '/LiveView/FetchPanelInfoResponse', body: { panels: [{ panelId: 0 }, { panelId: 1 }] } }))
+					ws.send(
+						JSON.stringify({
+							topic: '/LiveView/FetchPanelInfoResponse',
+							body: { panels: [{ panelId: 0 }, { panelId: 1 }] },
+						}),
+					)
 			})
 		})
 	}

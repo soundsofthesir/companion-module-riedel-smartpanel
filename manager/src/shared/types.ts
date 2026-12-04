@@ -52,6 +52,8 @@ export type ActionType =
 	| 'artist_mute'
 	| 'identify'
 	| 'reboot'
+	| 'network_address'
+	| 'network_port'
 	| 'set_variable'
 	| 'companion_press'
 	| 'companion_set_variable'

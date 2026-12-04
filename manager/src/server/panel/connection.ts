@@ -7,6 +7,7 @@ import type { Logger } from '../log.js'
 import { decodeDisplayFrame } from './display.js'
 import { INITIAL_FETCHES, parseStatusMessage } from './status.js'
 import { resolveSeat } from './racecontrol.js'
+import { applyAddress, applyPort, type AddressChange } from './network.js'
 
 const STATUS_PING_MS = 30_000
 const LIVE_PING_MS = 20_000
@@ -17,6 +18,8 @@ const MIN_HOLD_MS = 200
 /** One volume detent moves the rendered bar about 2.5%, so smaller changes are JPEG noise. */
 const VOLUME_EPSILON = 0.012
 const MAX_SUB_PANEL = 4
+/** How long to wait for the panel to answer a fetch or an update. */
+const REPLY_TIMEOUT_MS = 5_000
 
 export interface KeyEvent {
 	panelId: string
@@ -69,6 +72,8 @@ export class PanelConnection extends EventEmitter {
 	private stopped = false
 	private host = ''
 	private keyStates = new Map<string, KeyState>()
+	/** Callers waiting for a reply topic on the status link. */
+	private waiting = new Map<string, Array<(body: Record<string, unknown>) => void>>()
 	private state: PanelStatus
 
 	constructor(
@@ -78,7 +83,15 @@ export class PanelConnection extends EventEmitter {
 		private readonly scheme: () => RaceControlScheme,
 	) {
 		super()
-		this.state = { id: config.id, link: 'disabled', keys: 'off', host: '', error: '', subPanels: [0], since: Date.now() }
+		this.state = {
+			id: config.id,
+			link: 'disabled',
+			keys: 'off',
+			host: '',
+			error: '',
+			subPanels: [0],
+			since: Date.now(),
+		}
 	}
 
 	get status(): PanelStatus {
@@ -159,7 +172,10 @@ export class PanelConnection extends EventEmitter {
 		if (keys.length === 0) return
 		const send = (buttonState: 'Pressed' | 'Released'): Promise<void> =>
 			this.sendLive(
-				keys.map((key) => ({ topic: '/LiveView/SimulateButton', body: { panelId: subPanel, keyId: key - 1, buttonState } })),
+				keys.map((key) => ({
+					topic: '/LiveView/SimulateButton',
+					body: { panelId: subPanel, keyId: key - 1, buttonState },
+				})),
 			)
 		await send('Pressed')
 		await new Promise((resolve) => setTimeout(resolve, Math.max(holdMs, MIN_HOLD_MS)))
@@ -189,6 +205,73 @@ export class PanelConnection extends EventEmitter {
 		return this.config.name
 	}
 
+	/**
+	 * Change one interface's address or switch it to DHCP. Changing the address
+	 * the manager reaches the panel on drops the link; that counts as applied.
+	 */
+	async setAddress(change: AddressChange): Promise<string> {
+		const { networkSettings } = await this.request('/NetworkSettings/FetchNetworkSettings')
+		if (typeof networkSettings !== 'object' || networkSettings === null)
+			throw new Error('panel sent no network settings')
+		const updated = applyAddress(networkSettings as Record<string, unknown>, change)
+		await this.sendUpdate('/NetworkSettings/UpdateNetworkSettings', { networkSettings: updated }, true)
+		return `${this.config.name} ${change.interfaceId} set to ${change.dhcp ? 'DHCP' : change.ip || 'new settings'}`
+	}
+
+	/** Move a media interface onto another physical port. */
+	async setMediaPort(interfaceId: string, port: string): Promise<string> {
+		const { mediaPortAssignment } = await this.request('/MediaPortAssignment/FetchMediaPortAssignment')
+		if (typeof mediaPortAssignment !== 'object' || mediaPortAssignment === null)
+			throw new Error('panel sent no media port assignment')
+		const updated = applyPort(mediaPortAssignment as Record<string, unknown>, interfaceId, port)
+		await this.sendUpdate('/MediaPortAssignment/UpdateMediaPortAssignment', { mediaPortAssignment: updated }, false)
+		return `${this.config.name} ${interfaceId} on ${port}`
+	}
+
+	/** Send an update and check the panel's `result`. `dropIsOk` treats a closed link as applied. */
+	private async sendUpdate(topic: string, body: Record<string, unknown>, dropIsOk: boolean): Promise<void> {
+		let reply: Record<string, unknown>
+		try {
+			reply = await this.request(topic, body)
+		} catch (error) {
+			if (dropIsOk && this.statusWs?.readyState !== WebSocket.OPEN) return
+			throw error
+		}
+		if (reply.result !== undefined && reply.result !== 'Ok') throw new Error(`panel refused: ${String(reply.result)}`)
+	}
+
+	/** Send on the status link and wait for `<topic>Response`. */
+	private request(topic: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+		const ws = this.statusWs
+		if (ws?.readyState !== WebSocket.OPEN) return Promise.reject(new Error(`${this.config.name} is not connected`))
+		const replyTopic = `${topic}Response`
+		return new Promise((resolve, reject) => {
+			const done = (reply: Record<string, unknown>): void => {
+				clearTimeout(timer)
+				ws.off('close', closed)
+				resolve(reply)
+			}
+			const forget = (): void => {
+				const list = (this.waiting.get(replyTopic) ?? []).filter((f) => f !== done)
+				if (list.length) this.waiting.set(replyTopic, list)
+				else this.waiting.delete(replyTopic)
+			}
+			const timer = setTimeout(() => {
+				forget()
+				ws.off('close', closed)
+				reject(new Error(`no reply to ${topic}`))
+			}, REPLY_TIMEOUT_MS)
+			const closed = (): void => {
+				clearTimeout(timer)
+				forget()
+				reject(new Error(`${this.config.name} disconnected`))
+			}
+			ws.once('close', closed)
+			this.waiting.set(replyTopic, [...(this.waiting.get(replyTopic) ?? []), done])
+			this.sendOn(ws, topic, body)
+		})
+	}
+
 	// --- Connection -----------------------------------------------------
 
 	private async connect(): Promise<void> {
@@ -213,7 +296,9 @@ export class PanelConnection extends EventEmitter {
 		this.setStatus({ link: 'resolving', error: '' })
 		const seat = await resolveSeat(this.scheme(), target.seat, this.config.port)
 		const seatLabel = this.scheme().seats.find((s) => s.id === target.seat)?.label ?? ''
-		const session = seat ? (this.scheme().sessions.find((s) => s.id === seat.session)?.label ?? `Session ${seat.session}`) : ''
+		const session = seat
+			? (this.scheme().sessions.find((s) => s.id === seat.session)?.label ?? `Session ${seat.session}`)
+			: ''
 		this.vars.set(this.config.slug, { seat: seatLabel, session })
 		return seat?.host
 	}
@@ -342,6 +427,11 @@ export class PanelConnection extends EventEmitter {
 		if (msg.topic === '/PingResponse') {
 			this.missedStatusPings = 0
 			return
+		}
+		const waiting = this.waiting.get(msg.topic)
+		if (waiting) {
+			this.waiting.delete(msg.topic)
+			for (const resolve of waiting) resolve(msg.body ?? {})
 		}
 		const update = parseStatusMessage(msg.topic, msg.body ?? {})
 		this.vars.set(this.config.slug, update.variables)

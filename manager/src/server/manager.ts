@@ -107,7 +107,13 @@ export class PanelManager extends EventEmitter {
 
 	/** Run a rule's actions now, as if its key had fired. Used by the Test button. */
 	async runRule(rule: Rule): Promise<void> {
-		await this.execute(rule, { panelId: rule.panelId, subPanel: rule.subPanel, key: rule.key, trigger: rule.trigger, steps: 1 })
+		await this.execute(rule, {
+			panelId: rule.panelId,
+			subPanel: rule.subPanel,
+			key: rule.key,
+			trigger: rule.trigger,
+			steps: 1,
+		})
 	}
 
 	/** Look a variable up: manager values first, then Companion. */
@@ -188,7 +194,10 @@ export class PanelManager extends EventEmitter {
 		const index = (this.positions.get(rule.id) ?? 0) % count
 		const next = (index + 1) % count
 		this.positions.set(rule.id, next)
-		if (slug) this.vars.set(slug, { [`${subPanelPrefix(rule.subPanel)}key_${rule.key}_${rule.trigger}_step`]: String(next + 1) })
+		if (slug)
+			this.vars.set(slug, {
+				[`${subPanelPrefix(rule.subPanel)}key_${rule.key}_${rule.trigger}_step`]: String(next + 1),
+			})
 		return rule.steps[index]
 	}
 
@@ -207,7 +216,10 @@ export class PanelManager extends EventEmitter {
 			const all = parseKeySpec(await text('keys'))
 			const missing = all.filter((k) => k > keysOn(subPanel))
 			if (missing.length)
-				this.log.warn(ctx.label, `${PANEL_NAMES[subPanel] ?? `Panel ${subPanel}`} has no key ${missing.join(', ')}; skipped`)
+				this.log.warn(
+					ctx.label,
+					`${PANEL_NAMES[subPanel] ?? `Panel ${subPanel}`} has no key ${missing.join(', ')}; skipped`,
+				)
 			return all.filter((k) => k <= keysOn(subPanel))
 		}
 
@@ -256,6 +268,20 @@ export class PanelManager extends EventEmitter {
 				this.log.warn(ctx.label, `Rebooting ${target().reboot()}`)
 				return
 			}
+			case 'network_address': {
+				const done = await target().setAddress({
+					interfaceId: String(o.interface),
+					dhcp: o.mode === 'dhcp',
+					ip: (await text('ip')).trim(),
+					mask: (await text('mask')).trim(),
+					gateway: (await text('gateway')).trim(),
+				})
+				this.log.warn(ctx.label, done)
+				return
+			}
+			case 'network_port':
+				this.log.warn(ctx.label, await target().setMediaPort(String(o.interface), String(o.port)))
+				return
 			case 'set_variable': {
 				const name = (await text('name')).trim()
 				if (!/^[A-Za-z0-9_.-]+$/.test(name)) throw new Error(`"${name}" is not a valid variable name`)
@@ -297,12 +323,19 @@ export class PanelManager extends EventEmitter {
 		return conn
 	}
 
-	private async artistMute(option: string, rulePanelId: string, subPanel: number, page: number, key: number): Promise<void> {
+	private async artistMute(
+		option: string,
+		rulePanelId: string,
+		subPanel: number,
+		page: number,
+		key: number,
+	): Promise<void> {
 		const id = option === SELF_PANEL || option === '' ? rulePanelId : option
 		const panel = this.store.get().panels.find((p) => p.id === id)
 		const { rrcs } = this.store.get().settings
 		if (!rrcs.host) throw new Error('no Artist (RRCS) host in Settings')
-		if (!panel?.artist?.node && !panel?.artist?.port) throw new Error(`${panel?.name ?? 'panel'} has no Artist node/port`)
+		if (!panel?.artist?.node && !panel?.artist?.port)
+			throw new Error(`${panel?.name ?? 'panel'} has no Artist node/port`)
 		const code = await pressKeyMomentary(rrcs, {
 			node: panel.artist.node,
 			port: panel.artist.port,

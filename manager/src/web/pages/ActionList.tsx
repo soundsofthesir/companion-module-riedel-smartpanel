@@ -1,5 +1,5 @@
 import { useId, useState, type DragEvent } from 'react'
-import { ACTIONS, SELF_PANEL, actionDef, defaultOptions, type OptionDef } from '../../shared/actions'
+import { ACTIONS, ACTION_GROUPS, SELF_PANEL, actionDef, defaultOptions, type OptionDef } from '../../shared/actions'
 import type { ActionStep, ActionType, OptionValue, PanelConfig } from '../../shared/types'
 import type { LiveState } from '../live'
 import { keyCount, newId, subPanelLabel } from '../model'
@@ -85,10 +85,14 @@ export function ActionList({ actions, onChange, live, panel, subPanel, firedKey,
 									setAction(step.id, { ...step, type, options: optionsFor(type) })
 								}}
 							>
-								{ACTIONS.map((a) => (
-									<option key={a.type} value={a.type}>
-										{a.label}
-									</option>
+								{ACTION_GROUPS.map((group) => (
+									<optgroup key={group} label={group}>
+										{ACTIONS.filter((a) => a.group === group).map((a) => (
+											<option key={a.type} value={a.type}>
+												{a.label}
+											</option>
+										))}
+									</optgroup>
 								))}
 							</select>
 							<div className="action-tools">
@@ -150,7 +154,7 @@ export function ActionList({ actions, onChange, live, panel, subPanel, firedKey,
 							</div>
 						</div>
 						<div className="action-options">
-							{actionDef(step.type).options.map((opt) => (
+							{visibleOptions(step).map((opt) => (
 								<OptionField
 									key={opt.id}
 									opt={opt}
@@ -196,6 +200,14 @@ export function ActionList({ actions, onChange, live, panel, subPanel, firedKey,
 				)}
 			</div>
 		</>
+	)
+}
+
+/** The step's fields, less any hidden by another option's value (e.g. the address fields under DHCP). */
+function visibleOptions(step: ActionStep): OptionDef[] {
+	const values = { ...defaultOptions(step.type), ...step.options }
+	return actionDef(step.type).options.filter(
+		(opt) => !opt.visibleWhen || values[opt.visibleWhen.id] === opt.visibleWhen.is,
 	)
 }
 
